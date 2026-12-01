@@ -48,7 +48,7 @@ const examModel = new Schema<iExamData>(
     },
     randomize: {
       type: Boolean,
-      default: false,
+      default: true,
     },
     currentRound: {
       type: Number,

@@ -338,6 +338,7 @@ const createSubjectExam = async (req, res) => {
                 totalQuestions: value?.length,
                 status: "examination",
                 startExam: false,
+                randomize: randomize !== undefined ? randomize : true,
             });
             await (0, questionBankController_1.saveQuestionsToBank)(String(schoolId), checkForSubject._id, quizes._id, String(req.session?.isSchoolID || findSubjectTeacher?._id || findTeacher?._id || schoolId), "examination", value, theory);
             checkForSubject?.examination.push(new mongoose_1.Types.ObjectId(quizes._id));

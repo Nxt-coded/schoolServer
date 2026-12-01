@@ -27,7 +27,7 @@ const midTestModel = new mongoose_1.Schema({
     },
     randomize: {
         type: Boolean,
-        default: false,
+        default: true,
     },
     currentRound: {
         type: Number,

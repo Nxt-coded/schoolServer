@@ -75,10 +75,7 @@ export const createSchoolSubject = async (
 
       classroom = await classroomModel.findOne({
         _id: selectedClassID,
-        $or: [
-          { schoolIDs: schoolID },
-          { _id: { $in: linkedClassroomIDs } },
-        ],
+        $or: [{ schoolIDs: schoolID }, { _id: { $in: linkedClassroomIDs } }],
       });
     } else {
       const designatedName =

@@ -50,6 +50,7 @@ const mongoose_1 = require("mongoose");
 const csvtojson_1 = __importDefault(require("csvtojson"));
 const lodash_1 = __importDefault(require("lodash"));
 const questionBankController_1 = require("./questionBankController");
+const quizParsingUtils_1 = require("../utils/quizParsingUtils");
 const normalize = (val) => (val || "").trim().toLowerCase();
 // ──────────────────────────────────────────────────────────────
 // Decode XML numeric character references (&#xNNNN; and &#NNNN;)
@@ -481,7 +482,10 @@ const createSubjectMidTest = async (req, res) => {
                             url = sanitizeUrl(extracted[0]);
                     }
                     line = line.replace(BRACKET_URL_REGEX, "").trim();
-                    questionData = { question: line.replace(/^\d+[\.\)]\s*/, "") };
+                    questionData = {
+                        num: Number(line.match(/^(\d+)/)?.[1]),
+                        question: line.replace(/^\d+[\.\)]\s*/, ""),
+                    };
                     if (url) {
                         url = sanitizeUrl(url);
                         questionData.images = [url];
@@ -535,6 +539,7 @@ const createSubjectMidTest = async (req, res) => {
                 questionData.options = options;
                 value.push(questionData);
             }
+            value = (0, quizParsingUtils_1.attachSectionContext)(rawText, (0, quizParsingUtils_1.attachPassageContext)(rawText, value));
         }
         else {
             const data = await (0, csvtojson_1.default)().fromFile(uploadedPath);
@@ -592,6 +597,7 @@ const createSubjectMidTest = async (req, res) => {
                 totalQuestions: value?.length,
                 status: "midTest",
                 startExam: false,
+                randomize: true,
             });
             await (0, questionBankController_1.saveQuestionsToBank)(String(schoolId), checkForSubject._id, quizes._id, String(req.session?.isSchoolID || findSubjectTeacher?._id || findTeacher?._id || schoolId), "midTest", value, theory);
             checkForSubject?.midTest.push(new mongoose_1.Types.ObjectId(quizes._id));

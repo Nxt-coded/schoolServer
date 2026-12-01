@@ -14,6 +14,10 @@ import fs from "node:fs";
 import path from "node:path";
 import mammoth from "mammoth";
 import * as cheerio from "cheerio";
+import {
+  attachPassageContext,
+  attachSectionContext,
+} from "../utils/quizParsingUtils";
 
 // ──────────────────────────────────────────────────────────────
 // Decode XML numeric character references (&#xNNNN; and &#NNNN;)
@@ -767,7 +771,10 @@ export const createSubjectQuizFromFile = async (
               if (extracted.length) url = sanitizeUrl(extracted[0]);
             }
             line = line.replace(BRACKET_URL_REGEX, "").trim();
-            questionData = { question: line.replace(/^\d+[\.\)]\s*/, "") };
+            questionData = {
+              num: Number(line.match(/^(\d+)/)?.[1]),
+              question: line.replace(/^\d+[\.\)]\s*/, ""),
+            };
             if (url) {
               url = sanitizeUrl(url);
               questionData.images = [url];
@@ -815,6 +822,10 @@ export const createSubjectQuizFromFile = async (
           value.push(questionData);
         }
 
+        value = attachSectionContext(
+          rawText,
+          attachPassageContext(rawText, value)
+        );
         console.log("=== PARSED QUESTIONS ===");
         console.log(JSON.stringify(debugInfo, null, 2));
         console.log("=== END PARSING ===");
@@ -1117,7 +1128,10 @@ export const createSubjectExam = async (
               if (extracted.length) url = sanitizeUrl(extracted[0]);
             }
             line = line.replace(BRACKET_URL_REGEX, "").trim();
-            questionData = { question: line.replace(/^\d+[\.\)]\s*/, "") };
+            questionData = {
+              num: Number(line.match(/^(\d+)/)?.[1]),
+              question: line.replace(/^\d+[\.\)]\s*/, ""),
+            };
             if (url) {
               url = sanitizeUrl(url);
               questionData.images = [url];
@@ -1160,6 +1174,10 @@ export const createSubjectExam = async (
           console.log(`\nSaved last question (${options.length} options)`);
         }
 
+        value = attachSectionContext(
+          rawText,
+          attachPassageContext(rawText, value)
+        );
         console.log(`\n=== PARSING COMPLETE: ${value.length} questions found ===`);
 
         if (value.length === 0) {

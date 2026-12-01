@@ -15,6 +15,10 @@ import mammoth from "mammoth";
 import cheerio from "cheerio";
 import lodash from "lodash";
 import { saveQuestionsToBank } from "./questionBankController";
+import {
+  attachPassageContext,
+  attachSectionContext,
+} from "../utils/quizParsingUtils";
 
 const normalize = (val: string) => (val || "").trim().toLowerCase();
 
@@ -515,7 +519,10 @@ export const createSubjectMidTest = async (
             if (extracted.length) url = sanitizeUrl(extracted[0]);
           }
           line = line.replace(BRACKET_URL_REGEX, "").trim();
-          questionData = { question: line.replace(/^\d+[\.\)]\s*/, "") };
+          questionData = {
+            num: Number(line.match(/^(\d+)/)?.[1]),
+            question: line.replace(/^\d+[\.\)]\s*/, ""),
+          };
           if (url) {
             url = sanitizeUrl(url);
             questionData.images = [url];
@@ -560,6 +567,10 @@ export const createSubjectMidTest = async (
         questionData.options = options;
         value.push(questionData);
       }
+      value = attachSectionContext(
+        rawText,
+        attachPassageContext(rawText, value)
+      );
     } else {
       const data = await csv().fromFile(uploadedPath);
       for (const i of data) {
@@ -623,6 +634,7 @@ export const createSubjectMidTest = async (
         totalQuestions: value?.length,
         status: "midTest",
         startExam: false,
+        randomize: true,
       });
 
       await saveQuestionsToBank(

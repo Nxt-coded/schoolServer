@@ -4,6 +4,10 @@ import * as fs from "fs";
 import * as path from "path";
 import { Response } from "express";
 import { uploadDataUri } from "../utils/streamifier";
+import {
+  attachPassageContext,
+  attachSectionContext,
+} from "../utils/quizParsingUtils";
 
 import classroomModel from "../model/classroomModel";
 import staffModel from "../model/staffModel";
@@ -607,6 +611,9 @@ export const createSubjectExamination = async (req: any, res: Response) => {
             ? numberedQuestion[1].trim()
             : line;
           current = {
+            num: numberedQuestion
+              ? Number(line.match(/^(\d+)/)?.[1])
+              : undefined,
             question: questionText,
             images: [],
           };
@@ -641,6 +648,14 @@ export const createSubjectExamination = async (req: any, res: Response) => {
         current.options = options;
         questions.push(current);
       }
+      questions = questions.filter(
+        (question) =>
+          question.num !== undefined || (question.options?.length || 0) >= 2
+      );
+      questions = attachSectionContext(
+        raw,
+        attachPassageContext(raw, questions)
+      );
     }
 
     console.log("Parsed questions count:", questions.length);
@@ -709,6 +724,7 @@ export const createSubjectExamination = async (req: any, res: Response) => {
         totalQuestions: questions.length,
         status: "examination",
         startExam: false,
+        randomize: true,
       });
     } catch (createErr: any) {
       console.error("Failed to create exam in DB:", createErr);

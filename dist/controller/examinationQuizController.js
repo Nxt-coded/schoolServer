@@ -42,6 +42,7 @@ const adm_zip_1 = __importDefault(require("adm-zip"));
 const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
 const streamifier_1 = require("../utils/streamifier");
+const quizParsingUtils_1 = require("../utils/quizParsingUtils");
 const classroomModel_1 = __importDefault(require("../model/classroomModel"));
 const staffModel_1 = __importDefault(require("../model/staffModel"));
 const subjectModel_1 = __importDefault(require("../model/subjectModel"));
@@ -576,6 +577,9 @@ const createSubjectExamination = async (req, res) => {
                         ? numberedQuestion[1].trim()
                         : line;
                     current = {
+                        num: numberedQuestion
+                            ? Number(line.match(/^(\d+)/)?.[1])
+                            : undefined,
                         question: questionText,
                         images: [],
                     };
@@ -617,6 +621,8 @@ const createSubjectExamination = async (req, res) => {
                 current.options = options;
                 questions.push(current);
             }
+            questions = questions.filter((question) => question.num !== undefined || (question.options?.length || 0) >= 2);
+            questions = (0, quizParsingUtils_1.attachSectionContext)(raw, (0, quizParsingUtils_1.attachPassageContext)(raw, questions));
         }
         console.log("Parsed questions count:", questions.length);
         if (questions.length === 0) {
@@ -673,6 +679,7 @@ const createSubjectExamination = async (req, res) => {
                 totalQuestions: questions.length,
                 status: "examination",
                 startExam: false,
+                randomize: true,
             });
         }
         catch (createErr) {

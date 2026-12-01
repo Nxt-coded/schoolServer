@@ -382,6 +382,7 @@ export const createSubjectExam = async (
         totalQuestions: value?.length,
         status: "examination",
         startExam: false,
+        randomize: randomize !== undefined ? randomize : true,
       });
 
       await saveQuestionsToBank(

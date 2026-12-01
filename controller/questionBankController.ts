@@ -256,6 +256,7 @@ export const createAssessmentFromBank = async (
       totalQuestions: questions.length,
       status: assessmentType,
       currentRound: 1,
+      randomize: true,
       opensAt: new Date(opensAt),
       closesAt: new Date(closesAt),
       ...(assessmentType === "examination" ? { startExam: true } : { startMidTest: true }),

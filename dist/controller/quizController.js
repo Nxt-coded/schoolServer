@@ -52,6 +52,7 @@ const node_fs_1 = __importDefault(require("node:fs"));
 const node_path_1 = __importDefault(require("node:path"));
 const mammoth_1 = __importDefault(require("mammoth"));
 const cheerio = __importStar(require("cheerio"));
+const quizParsingUtils_1 = require("../utils/quizParsingUtils");
 // ──────────────────────────────────────────────────────────────
 // Decode XML numeric character references (&#xNNNN; and &#NNNN;)
 // ──────────────────────────────────────────────────────────────
@@ -696,7 +697,10 @@ const createSubjectQuizFromFile = async (req, res) => {
                                 url = sanitizeUrl(extracted[0]);
                         }
                         line = line.replace(BRACKET_URL_REGEX, "").trim();
-                        questionData = { question: line.replace(/^\d+[\.\)]\s*/, "") };
+                        questionData = {
+                            num: Number(line.match(/^(\d+)/)?.[1]),
+                            question: line.replace(/^\d+[\.\)]\s*/, ""),
+                        };
                         if (url) {
                             url = sanitizeUrl(url);
                             questionData.images = [url];
@@ -752,6 +756,7 @@ const createSubjectQuizFromFile = async (req, res) => {
                     debugInfo.push({ ...questionData, optionsCount: options.length });
                     value.push(questionData);
                 }
+                value = (0, quizParsingUtils_1.attachSectionContext)(rawText, (0, quizParsingUtils_1.attachPassageContext)(rawText, value));
                 console.log("=== PARSED QUESTIONS ===");
                 console.log(JSON.stringify(debugInfo, null, 2));
                 console.log("=== END PARSING ===");
@@ -1007,7 +1012,10 @@ const createSubjectExam = async (req, res) => {
                                 url = sanitizeUrl(extracted[0]);
                         }
                         line = line.replace(BRACKET_URL_REGEX, "").trim();
-                        questionData = { question: line.replace(/^\d+[\.\)]\s*/, "") };
+                        questionData = {
+                            num: Number(line.match(/^(\d+)/)?.[1]),
+                            question: line.replace(/^\d+[\.\)]\s*/, ""),
+                        };
                         if (url) {
                             url = sanitizeUrl(url);
                             questionData.images = [url];
@@ -1055,6 +1063,7 @@ const createSubjectExam = async (req, res) => {
                     value.push(questionData);
                     console.log(`\nSaved last question (${options.length} options)`);
                 }
+                value = (0, quizParsingUtils_1.attachSectionContext)(rawText, (0, quizParsingUtils_1.attachPassageContext)(rawText, value));
                 console.log(`\n=== PARSING COMPLETE: ${value.length} questions found ===`);
                 if (value.length === 0) {
                     return res.status(400).json({

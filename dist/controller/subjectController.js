@@ -64,10 +64,7 @@ const createSchoolSubject = async (req, res) => {
             }
             classroom = await classroomModel_1.default.findOne({
                 _id: selectedClassID,
-                $or: [
-                    { schoolIDs: schoolID },
-                    { _id: { $in: linkedClassroomIDs } },
-                ],
+                $or: [{ schoolIDs: schoolID }, { _id: { $in: linkedClassroomIDs } }],
             });
         }
         else {
