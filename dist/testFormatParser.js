@@ -21,7 +21,10 @@ function processParagraph(paraXml) {
             }
         }
     }
-    return elements.sort((a, b) => a.pos - b.pos).map(e => e.content).join('');
+    return elements
+        .sort((a, b) => a.pos - b.pos)
+        .map((e) => e.content)
+        .join("");
 }
 const testXml = `<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>seldom</w:t></w:r>`;
 console.log(processParagraph(testXml));

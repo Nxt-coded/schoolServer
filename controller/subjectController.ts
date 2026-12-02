@@ -773,12 +773,47 @@ export const viewSubjectDetail = async (
   try {
     const { subjectID } = req.params;
 
-    const subject = await subjectModel.findById(subjectID);
+    const subject: any = await subjectModel.findById(subjectID);
+    if (!subject) {
+      return res.status(404).json({
+        message: "Subject not found",
+        status: 404,
+      });
+    }
+
+    const subjectClassID = [
+      subject.subjectClassID,
+      subject.subjectClassIDs,
+      subject.classID,
+      subject.class,
+      isRecord(subject.classDetails) ? subject.classDetails._id : undefined,
+    ]
+      .map(getReferenceID)
+      .find(Boolean);
+
+    const classroom =
+      (subjectClassID
+        ? await classroomModel.findById(subjectClassID).select("_id className")
+        : null) ||
+      (await classroomModel
+        .findOne({ classSubjects: subject._id })
+        .select("_id className"));
+
+    const subjectData =
+      typeof subject.toObject === "function" ? subject.toObject() : subject;
+    const resolvedData = classroom
+      ? {
+          ...subjectData,
+          designated: classroom.className,
+          className: classroom.className,
+          subjectClassID: subjectData.subjectClassID || String(classroom._id),
+        }
+      : subjectData;
 
     return res.status(200).json({
       message: "Subject found",
       status: 200,
-      data: subject,
+      data: resolvedData,
     });
   } catch (error) {
     return res.status(404).json({

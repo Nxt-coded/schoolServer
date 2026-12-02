@@ -374,7 +374,13 @@ const createNewSchoolSession = async (req, res) => {
             }
         }
         // Execute classroom updates
-        await Promise.all(classRoomUpdates);
+        const updatedClassRooms = await Promise.all(classRoomUpdates);
+        const promotedClassMap = new Map(updatedClassRooms
+            .filter((cls) => cls?._id && cls?.className)
+            .map((cls) => [
+            String(cls.className).trim().toLowerCase(),
+            String(cls._id),
+        ]));
         // Delete graduated classrooms and update school
         if (classRoomDeletions.length > 0) {
             await classroomModel_1.default.deleteMany({ _id: { $in: classRoomDeletions } });
@@ -445,8 +451,10 @@ const createNewSchoolSession = async (req, res) => {
             }
             const newClassName = promoteClassName(student.classAssigned);
             if (newClassName) {
+                const promotedClassID = promotedClassMap.get(newClassName.trim().toLowerCase());
                 studentUpdates.push(studentModel_1.default.findByIdAndUpdate(student._id, {
                     classAssigned: newClassName,
+                    ...(promotedClassID ? { presentClassID: promotedClassID } : {}),
                     attendance: null,
                     performance: null,
                     feesPaid1st: false,
@@ -547,6 +555,7 @@ const createNewSchoolSession = async (req, res) => {
                 for (const studentId of jss3Students) {
                     await studentModel_1.default.findByIdAndUpdate(studentId, {
                         classAssigned: "SSS 1Holders",
+                        presentClassID: String(sss1HoldersClassroom._id),
                     });
                 }
             }
@@ -987,6 +996,7 @@ const migrateStudentsFromSSS1Holders = async (req, res) => {
                 // Update student's class assignment
                 await studentModel_1.default.findByIdAndUpdate(studentId, {
                     classAssigned: targetClassName,
+                    presentClassID: String(targetClassroom._id),
                 });
                 migrationResults.successful++;
             }

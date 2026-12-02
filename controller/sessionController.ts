@@ -391,7 +391,15 @@ export const createNewSchoolSession = async (
     }
 
     // Execute classroom updates
-    await Promise.all(classRoomUpdates);
+    const updatedClassRooms = await Promise.all(classRoomUpdates);
+    const promotedClassMap = new Map<string, string>(
+      updatedClassRooms
+        .filter((cls: any) => cls?._id && cls?.className)
+        .map((cls: any) => [
+          String(cls.className).trim().toLowerCase(),
+          String(cls._id),
+        ])
+    );
 
     // Delete graduated classrooms and update school
     if (classRoomDeletions.length > 0) {
@@ -488,11 +496,15 @@ export const createNewSchoolSession = async (
       const newClassName = promoteClassName(student.classAssigned);
 
       if (newClassName) {
+        const promotedClassID = promotedClassMap.get(
+          newClassName.trim().toLowerCase()
+        );
         studentUpdates.push(
           studentModel.findByIdAndUpdate(
             student._id,
             {
               classAssigned: newClassName,
+              ...(promotedClassID ? { presentClassID: promotedClassID } : {}),
               attendance: null,
               performance: null,
               feesPaid1st: false,
@@ -628,6 +640,7 @@ export const createNewSchoolSession = async (
         for (const studentId of jss3Students) {
           await studentModel.findByIdAndUpdate(studentId, {
             classAssigned: "SSS 1Holders",
+            presentClassID: String(sss1HoldersClassroom._id),
           });
         }
       } catch (err) {
@@ -1180,6 +1193,7 @@ export const migrateStudentsFromSSS1Holders = async (
         // Update student's class assignment
         await studentModel.findByIdAndUpdate(studentId, {
           classAssigned: targetClassName,
+          presentClassID: String(targetClassroom._id),
         });
 
         migrationResults.successful++;

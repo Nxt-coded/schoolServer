@@ -1111,13 +1111,78 @@ const readStudentByEnrollmentID = async (req, res) => {
     }
 };
 exports.readStudentByEnrollmentID = readStudentByEnrollmentID;
+const resolveStudentClassroom = async (student) => {
+    if (!student)
+        return null;
+    const existingClassroom = student.presentClassID &&
+        mongoose_1.Types.ObjectId.isValid(String(student.presentClassID))
+        ? await classroomModel_1.default.findById(student.presentClassID)
+        : null;
+    const assignedName = String(student.classAssigned || "")
+        .trim()
+        .toLowerCase();
+    if (existingClassroom) {
+        const existingName = String(existingClassroom.className || "")
+            .trim()
+            .toLowerCase();
+        const isMember = Array.isArray(existingClassroom.students)
+            ? existingClassroom.students.some((id) => String(id) === String(student._id))
+            : false;
+        if (!assignedName || existingName === assignedName || isMember) {
+            return existingClassroom;
+        }
+    }
+    const memberClassroom = await classroomModel_1.default.findOne({
+        students: { $in: [student._id, String(student._id)] },
+    });
+    if (memberClassroom) {
+        return memberClassroom;
+    }
+    if (assignedName && student.schoolIDs) {
+        const school = await schoolModel_1.default
+            .findById(student.schoolIDs)
+            .select("classRooms");
+        const schoolClasses = await classroomModel_1.default.find({
+            $or: [
+                { schoolIDs: student.schoolIDs },
+                ...(mongoose_1.Types.ObjectId.isValid(String(student.schoolIDs))
+                    ? [{ school: new mongoose_1.Types.ObjectId(String(student.schoolIDs)) }]
+                    : []),
+                ...(school?.classRooms?.length
+                    ? [{ _id: { $in: school.classRooms } }]
+                    : []),
+            ],
+        });
+        const matchedByName = schoolClasses.find((cls) => String(cls.className || "")
+            .trim()
+            .toLowerCase() === assignedName);
+        if (matchedByName) {
+            return matchedByName;
+        }
+    }
+    return existingClassroom;
+};
 const readStudentDetail = async (req, res) => {
     try {
         const { studentID } = req.params;
-        const students = await studentModel_1.default.findById(studentID);
+        let student = await studentModel_1.default.findById(studentID);
+        if (student) {
+            const resolvedClass = await resolveStudentClassroom(student);
+            if (resolvedClass &&
+                (String(student.presentClassID || "") !== String(resolvedClass._id) ||
+                    (!student.classAssigned && resolvedClass.className))) {
+                student =
+                    (await studentModel_1.default.findByIdAndUpdate(student._id, {
+                        presentClassID: String(resolvedClass._id),
+                        ...(resolvedClass.className
+                            ? { classAssigned: resolvedClass.className }
+                            : {}),
+                    }, { new: true })) || student;
+            }
+        }
         return res.status(200).json({
             message: "student read successfully",
-            data: students,
+            data: student,
             status: 200,
         });
     }

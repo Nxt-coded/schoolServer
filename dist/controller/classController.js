@@ -510,12 +510,17 @@ const updateSchoolClassName = async (req, res) => {
                     }, { new: true });
                 }
             }
-            for (let i of school.subjects) {
-                let subject = await subjectModel_1.default.findById(i);
-                if (subject?.subjectClassID === classID) {
-                    await subjectModel_1.default.findByIdAndUpdate(i, { designated: className }, { new: true });
-                }
+            const classSubjectIDs = subjects?.classSubjects || [];
+            const subjectMatchFilters = [
+                { _id: { $in: classSubjectIDs } },
+                { subjectClassID: classID },
+                { subjectClassIDs: classID },
+                { classID: classID },
+            ];
+            if (mongoose_1.Types.ObjectId.isValid(classID)) {
+                subjectMatchFilters.push({ class: new mongoose_1.Types.ObjectId(classID) });
             }
+            await subjectModel_1.default.updateMany({ $or: subjectMatchFilters }, { $set: { designated: className } });
             return res.status(201).json({
                 message: "class name updated successfully",
                 data: subjects,

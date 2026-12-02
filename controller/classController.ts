@@ -628,17 +628,20 @@ export const updateSchoolClassName = async (
         }
       }
 
-      for (let i of school.subjects) {
-        let subject: any = await subjectModel.findById(i);
-
-        if (subject?.subjectClassID === classID) {
-          await subjectModel.findByIdAndUpdate(
-            i,
-            { designated: className! },
-            { new: true }
-          );
-        }
+      const classSubjectIDs = (subjects as any)?.classSubjects || [];
+      const subjectMatchFilters: any[] = [
+        { _id: { $in: classSubjectIDs } },
+        { subjectClassID: classID },
+        { subjectClassIDs: classID },
+        { classID: classID },
+      ];
+      if (Types.ObjectId.isValid(classID)) {
+        subjectMatchFilters.push({ class: new Types.ObjectId(classID) });
       }
+      await subjectModel.updateMany(
+        { $or: subjectMatchFilters },
+        { $set: { designated: className! } }
+      );
 
       return res.status(201).json({
         message: "class name updated successfully",
