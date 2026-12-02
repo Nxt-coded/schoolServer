@@ -18,6 +18,7 @@ import { saveQuestionsToBank } from "./questionBankController";
 import {
   attachPassageContext,
   attachSectionContext,
+  normalizeQuestionAnswers,
 } from "../utils/quizParsingUtils";
 
 const normalize = (val: string) => (val || "").trim().toLowerCase();
@@ -567,9 +568,8 @@ export const createSubjectMidTest = async (
         questionData.options = options;
         value.push(questionData);
       }
-      value = attachSectionContext(
-        rawText,
-        attachPassageContext(rawText, value)
+      value = normalizeQuestionAnswers(
+        attachSectionContext(rawText, attachPassageContext(rawText, value))
       );
     } else {
       const data = await csv().fromFile(uploadedPath);
@@ -598,6 +598,7 @@ export const createSubjectMidTest = async (
         };
         value.push(read);
       }
+      value = normalizeQuestionAnswers(value);
     }
 
     let term = lodash.find(value, { term: school?.presentTerm });

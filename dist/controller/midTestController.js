@@ -539,7 +539,7 @@ const createSubjectMidTest = async (req, res) => {
                 questionData.options = options;
                 value.push(questionData);
             }
-            value = (0, quizParsingUtils_1.attachSectionContext)(rawText, (0, quizParsingUtils_1.attachPassageContext)(rawText, value));
+            value = (0, quizParsingUtils_1.normalizeQuestionAnswers)((0, quizParsingUtils_1.attachSectionContext)(rawText, (0, quizParsingUtils_1.attachPassageContext)(rawText, value)));
         }
         else {
             const data = await (0, csvtojson_1.default)().fromFile(uploadedPath);
@@ -566,6 +566,7 @@ const createSubjectMidTest = async (req, res) => {
                 };
                 value.push(read);
             }
+            value = (0, quizParsingUtils_1.normalizeQuestionAnswers)(value);
         }
         let term = lodash_1.default.find(value, { term: school?.presentTerm });
         let session = lodash_1.default.find(value, { session: school?.presentSession });

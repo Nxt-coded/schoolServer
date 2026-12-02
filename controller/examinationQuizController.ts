@@ -7,6 +7,7 @@ import { uploadDataUri } from "../utils/streamifier";
 import {
   attachPassageContext,
   attachSectionContext,
+  normalizeQuestionAnswers,
 } from "../utils/quizParsingUtils";
 
 import classroomModel from "../model/classroomModel";
@@ -652,9 +653,8 @@ export const createSubjectExamination = async (req: any, res: Response) => {
         (question) =>
           question.num !== undefined || (question.options?.length || 0) >= 2
       );
-      questions = attachSectionContext(
-        raw,
-        attachPassageContext(raw, questions)
+      questions = normalizeQuestionAnswers(
+        attachSectionContext(raw, attachPassageContext(raw, questions))
       );
     }
 

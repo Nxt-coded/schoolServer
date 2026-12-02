@@ -756,7 +756,7 @@ const createSubjectQuizFromFile = async (req, res) => {
                     debugInfo.push({ ...questionData, optionsCount: options.length });
                     value.push(questionData);
                 }
-                value = (0, quizParsingUtils_1.attachSectionContext)(rawText, (0, quizParsingUtils_1.attachPassageContext)(rawText, value));
+                value = (0, quizParsingUtils_1.normalizeQuestionAnswers)((0, quizParsingUtils_1.attachSectionContext)(rawText, (0, quizParsingUtils_1.attachPassageContext)(rawText, value)));
                 console.log("=== PARSED QUESTIONS ===");
                 console.log(JSON.stringify(debugInfo, null, 2));
                 console.log("=== END PARSING ===");
@@ -1063,7 +1063,7 @@ const createSubjectExam = async (req, res) => {
                     value.push(questionData);
                     console.log(`\nSaved last question (${options.length} options)`);
                 }
-                value = (0, quizParsingUtils_1.attachSectionContext)(rawText, (0, quizParsingUtils_1.attachPassageContext)(rawText, value));
+                value = (0, quizParsingUtils_1.normalizeQuestionAnswers)((0, quizParsingUtils_1.attachSectionContext)(rawText, (0, quizParsingUtils_1.attachPassageContext)(rawText, value)));
                 console.log(`\n=== PARSING COMPLETE: ${value.length} questions found ===`);
                 if (value.length === 0) {
                     return res.status(400).json({

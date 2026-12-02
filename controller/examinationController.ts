@@ -14,6 +14,7 @@ import fs from "node:fs";
 import { uploadDataUri } from "../utils/streamifier";
 import { Types } from "mongoose";
 import { saveQuestionsToBank } from "./questionBankController";
+import { normalizeQuestionAnswers } from "../utils/quizParsingUtils";
 
 const normalize = (val: string) => (val || "").trim().toLowerCase();
 
@@ -251,6 +252,7 @@ export const createSubjectExam = async (
       }
     }
 
+    value = normalizeQuestionAnswers(value);
     let term = lodash.find(value, { term: school?.presentTerm });
     let session = lodash.find(value, { session: school?.presentSession });
 

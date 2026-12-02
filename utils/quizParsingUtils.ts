@@ -116,7 +116,60 @@ export function parseQuizText(text: string): QuizQuestion[] {
     questions.push(current);
   }
 
-  return questions;
+  return normalizeQuestionAnswers(questions);
+}
+
+const OPTION_PREFIX_RE = /^\s*(?:\([A-Ea-e]\)|\[[A-Ea-e]\]|[A-Ea-e][\.)\:\-])\s+(?=\S)/;
+
+function stripOptPrefix(val: string): string {
+  return String(val || "").replace(OPTION_PREFIX_RE, "").trim();
+}
+
+export function resolveAnswerWithOptions(
+  rawAnswer: string | undefined,
+  options: string[] = []
+): string {
+  if (!rawAnswer) return "";
+  const cleaned = String(rawAnswer).replace(/^Answer:\s*/i, "").trim();
+  if (!cleaned) return "";
+
+  const norm = (s: string) =>
+    stripOptPrefix(s).replace(/\s+/g, " ").trim().toLowerCase();
+
+  const direct = options.find((opt) => norm(opt) === norm(cleaned));
+  if (direct !== undefined) {
+    return stripOptPrefix(direct) || String(direct).trim();
+  }
+
+  const letterMatch =
+    cleaned.match(/^\(?([A-Ea-e])\)?[\.)\:]?$/) ||
+    cleaned.match(/^option\s+\(?([A-Ea-e])\)?[\.)\:]?$/i);
+  if (letterMatch) {
+    const idx = letterMatch[1].toUpperCase().charCodeAt(0) - 65;
+    if (options[idx] !== undefined) {
+      return stripOptPrefix(options[idx]) || String(options[idx]).trim();
+    }
+  }
+
+  return stripOptPrefix(cleaned) || cleaned;
+}
+
+export function normalizeQuestionAnswers<
+  T extends { answer?: string; options?: string[] }
+>(questions: T[]): T[] {
+  return questions.map((q) => {
+    const opts = Array.isArray(q?.options)
+      ? q.options.map((o) => stripOptPrefix(String(o ?? "")) || String(o ?? "").trim())
+      : q?.options;
+    const answer = q?.answer
+      ? resolveAnswerWithOptions(q.answer, Array.isArray(opts) ? opts : [])
+      : q?.answer;
+    return {
+      ...q,
+      options: opts,
+      answer,
+    };
+  });
 }
 
 interface PassageGroup {

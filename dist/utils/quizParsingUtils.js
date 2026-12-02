@@ -5,6 +5,8 @@ exports.extractUrlsFromText = extractUrlsFromText;
 exports.sanitizeUrl = sanitizeUrl;
 exports.virtualSplit = virtualSplit;
 exports.parseQuizText = parseQuizText;
+exports.resolveAnswerWithOptions = resolveAnswerWithOptions;
+exports.normalizeQuestionAnswers = normalizeQuestionAnswers;
 exports.attachPassageContext = attachPassageContext;
 exports.attachSectionContext = attachSectionContext;
 exports.RE_BRACKET_URL = /\[(https?:\/\/[^\]]+)\]/g;
@@ -115,7 +117,47 @@ function parseQuizText(text) {
         current.options = options;
         questions.push(current);
     }
-    return questions;
+    return normalizeQuestionAnswers(questions);
+}
+const OPTION_PREFIX_RE = /^\s*(?:\([A-Ea-e]\)|\[[A-Ea-e]\]|[A-Ea-e][\.)\:\-])\s+(?=\S)/;
+function stripOptPrefix(val) {
+    return String(val || "").replace(OPTION_PREFIX_RE, "").trim();
+}
+function resolveAnswerWithOptions(rawAnswer, options = []) {
+    if (!rawAnswer)
+        return "";
+    const cleaned = String(rawAnswer).replace(/^Answer:\s*/i, "").trim();
+    if (!cleaned)
+        return "";
+    const norm = (s) => stripOptPrefix(s).replace(/\s+/g, " ").trim().toLowerCase();
+    const direct = options.find((opt) => norm(opt) === norm(cleaned));
+    if (direct !== undefined) {
+        return stripOptPrefix(direct) || String(direct).trim();
+    }
+    const letterMatch = cleaned.match(/^\(?([A-Ea-e])\)?[\.)\:]?$/) ||
+        cleaned.match(/^option\s+\(?([A-Ea-e])\)?[\.)\:]?$/i);
+    if (letterMatch) {
+        const idx = letterMatch[1].toUpperCase().charCodeAt(0) - 65;
+        if (options[idx] !== undefined) {
+            return stripOptPrefix(options[idx]) || String(options[idx]).trim();
+        }
+    }
+    return stripOptPrefix(cleaned) || cleaned;
+}
+function normalizeQuestionAnswers(questions) {
+    return questions.map((q) => {
+        const opts = Array.isArray(q?.options)
+            ? q.options.map((o) => stripOptPrefix(String(o ?? "")) || String(o ?? "").trim())
+            : q?.options;
+        const answer = q?.answer
+            ? resolveAnswerWithOptions(q.answer, Array.isArray(opts) ? opts : [])
+            : q?.answer;
+        return {
+            ...q,
+            options: opts,
+            answer,
+        };
+    });
 }
 const PASSAGE_CONTEXT_TERMS = /\b(?:PASSAGE|COMPREHENSION|READING|REGISTER|CLOZE|EXTRACT|DIALOGUE|POEM|STORY|TEXT)\b/i;
 /**

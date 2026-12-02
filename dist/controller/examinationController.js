@@ -18,6 +18,7 @@ const node_fs_1 = __importDefault(require("node:fs"));
 const streamifier_1 = require("../utils/streamifier");
 const mongoose_1 = require("mongoose");
 const questionBankController_1 = require("./questionBankController");
+const quizParsingUtils_1 = require("../utils/quizParsingUtils");
 const normalize = (val) => (val || "").trim().toLowerCase();
 const createSubjectExam = async (req, res) => {
     try {
@@ -230,6 +231,7 @@ const createSubjectExam = async (req, res) => {
                 value.push(read);
             }
         }
+        value = (0, quizParsingUtils_1.normalizeQuestionAnswers)(value);
         let term = lodash_1.default.find(value, { term: school?.presentTerm });
         let session = lodash_1.default.find(value, { session: school?.presentSession });
         const deleteFilesInFolder = (folderPath) => {

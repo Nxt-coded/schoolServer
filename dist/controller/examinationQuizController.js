@@ -622,7 +622,7 @@ const createSubjectExamination = async (req, res) => {
                 questions.push(current);
             }
             questions = questions.filter((question) => question.num !== undefined || (question.options?.length || 0) >= 2);
-            questions = (0, quizParsingUtils_1.attachSectionContext)(raw, (0, quizParsingUtils_1.attachPassageContext)(raw, questions));
+            questions = (0, quizParsingUtils_1.normalizeQuestionAnswers)((0, quizParsingUtils_1.attachSectionContext)(raw, (0, quizParsingUtils_1.attachPassageContext)(raw, questions)));
         }
         console.log("Parsed questions count:", questions.length);
         if (questions.length === 0) {

@@ -17,6 +17,7 @@ import * as cheerio from "cheerio";
 import {
   attachPassageContext,
   attachSectionContext,
+  normalizeQuestionAnswers,
 } from "../utils/quizParsingUtils";
 
 // ──────────────────────────────────────────────────────────────
@@ -822,9 +823,8 @@ export const createSubjectQuizFromFile = async (
           value.push(questionData);
         }
 
-        value = attachSectionContext(
-          rawText,
-          attachPassageContext(rawText, value)
+        value = normalizeQuestionAnswers(
+          attachSectionContext(rawText, attachPassageContext(rawText, value))
         );
         console.log("=== PARSED QUESTIONS ===");
         console.log(JSON.stringify(debugInfo, null, 2));
@@ -1174,9 +1174,8 @@ export const createSubjectExam = async (
           console.log(`\nSaved last question (${options.length} options)`);
         }
 
-        value = attachSectionContext(
-          rawText,
-          attachPassageContext(rawText, value)
+        value = normalizeQuestionAnswers(
+          attachSectionContext(rawText, attachPassageContext(rawText, value))
         );
         console.log(`\n=== PARSING COMPLETE: ${value.length} questions found ===`);
 
