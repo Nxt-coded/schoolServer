@@ -19,7 +19,13 @@ const streamifier_1 = require("../utils/streamifier");
 const mongoose_1 = require("mongoose");
 const questionBankController_1 = require("./questionBankController");
 const quizParsingUtils_1 = require("../utils/quizParsingUtils");
-const normalize = (val) => (val || "").trim().toLowerCase();
+const normalize = (val) => (val || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\bfirst\b/g, "1st")
+    .replace(/\bsecond\b/g, "2nd")
+    .replace(/\bthird\b/g, "3rd")
+    .replace(/\s+/g, " ");
 const createSubjectExam = async (req, res) => {
     try {
         const { classID, subjectID } = req.params;

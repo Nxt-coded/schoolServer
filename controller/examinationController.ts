@@ -16,7 +16,14 @@ import { Types } from "mongoose";
 import { saveQuestionsToBank } from "./questionBankController";
 import { normalizeQuestionAnswers } from "../utils/quizParsingUtils";
 
-const normalize = (val: string) => (val || "").trim().toLowerCase();
+const normalize = (val: string) =>
+  (val || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\bfirst\b/g, "1st")
+    .replace(/\bsecond\b/g, "2nd")
+    .replace(/\bthird\b/g, "3rd")
+    .replace(/\s+/g, " ");
 
 export const createSubjectExam = async (
   req: any,

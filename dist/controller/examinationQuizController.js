@@ -654,15 +654,36 @@ const createSubjectExamination = async (req, res) => {
             subjectID: subject._id,
             totalQuestions: questions.length,
         });
-        // Fetch current term/session from the classroom so the exam can be filtered later
+        // Fetch current term/session from the classroom or school so the exam always stores term & session
         const classroom = await classroomModel_1.default.findById(classID);
-        // Robust school lookup
-        let schoolId = classroom?.school || classroom?.schoolIDs;
+        let schoolId = classroom?.school ||
+            classroom?.schoolIDs ||
+            subject?.school ||
+            subject?.schoolIDs;
         if (!schoolId && classroom?.teacherID) {
             const teacher = await staffModel_1.default.findById(classroom.teacherID);
-            schoolId = teacher?.schoolIDs;
+            schoolId = teacher?.schoolIDs || teacher?.school;
         }
-        const school = await schoolModel_1.default.findById(schoolId);
+        if (!schoolId && subject?.teacherID) {
+            const subjectTeacher = await staffModel_1.default.findById(subject.teacherID);
+            schoolId = subjectTeacher?.schoolIDs || subjectTeacher?.school;
+        }
+        let school = schoolId ? await schoolModel_1.default.findById(schoolId) : null;
+        if (!school && classroom?._id) {
+            school = await schoolModel_1.default.findOne({
+                $or: [
+                    { classRooms: classroom._id },
+                    { classRM: classroom._id },
+                    { classes: classroom._id },
+                    { subjects: subject._id },
+                ],
+            });
+        }
+        if (!school && (subject?.schoolName || classroom?.schoolName)) {
+            school = await schoolModel_1.default.findOne({
+                schoolName: subject?.schoolName || classroom?.schoolName,
+            });
+        }
         const presentTerm = classroom?.presentTerm || school?.presentTerm || "";
         const presentSession = school?.presentSession || "";
         let exam;

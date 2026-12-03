@@ -21,7 +21,14 @@ import {
   normalizeQuestionAnswers,
 } from "../utils/quizParsingUtils";
 
-const normalize = (val: string) => (val || "").trim().toLowerCase();
+const normalize = (val: string) =>
+  (val || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\bfirst\b/g, "1st")
+    .replace(/\bsecond\b/g, "2nd")
+    .replace(/\bthird\b/g, "3rd")
+    .replace(/\s+/g, " ");
 
 // ──────────────────────────────────────────────────────────────
 // Decode XML numeric character references (&#xNNNN; and &#NNNN;)
@@ -455,13 +462,44 @@ export const createSubjectMidTest = async (
 
     const findTeacher = await staffModel.findById(classRoom?.teacherID);
 
-    const findSubjectTeacher = await subjectModel.findById(
-      checkForSubject?.teacherID
-    );
+    const findSubjectTeacher = checkForSubject?.teacherID
+      ? await staffModel.findById(checkForSubject.teacherID)
+      : null;
 
-    // Get school info for session/term
-    const schoolId = classRoom?.school || classRoom?.schoolIDs || findTeacher?.schoolIDs;
-    const school = await schoolModel.findById(schoolId);
+    // Get school info for session/term using all available links
+    let schoolId =
+      classRoom?.school ||
+      classRoom?.schoolIDs ||
+      findTeacher?.schoolIDs ||
+      findTeacher?.school ||
+      findSubjectTeacher?.schoolIDs ||
+      findSubjectTeacher?.school ||
+      checkForSubject?.school ||
+      (checkForSubject as any)?.schoolIDs;
+    let school = schoolId ? await schoolModel.findById(schoolId) : null;
+    if (!school && (classRoom?._id || checkForSubject?._id)) {
+      school = await schoolModel.findOne({
+        $or: [
+          ...(classRoom?._id
+            ? [
+                { classRooms: classRoom._id },
+                { classRM: classRoom._id },
+                { classes: classRoom._id },
+              ]
+            : []),
+          ...(checkForSubject?._id ? [{ subjects: checkForSubject._id }] : []),
+        ],
+      });
+    }
+    if (
+      !school &&
+      (checkForSubject?.schoolName || (classRoom as any)?.schoolName)
+    ) {
+      school = await schoolModel.findOne({
+        schoolName:
+          checkForSubject?.schoolName || (classRoom as any)?.schoolName,
+      });
+    }
 
     const presentTerm = classRoom?.presentTerm || school?.presentTerm || "";
     const presentSession = school?.presentSession || "";
@@ -634,7 +672,7 @@ export const createSubjectMidTest = async (
         },
         totalQuestions: value?.length,
         status: "midTest",
-        startExam: false,
+        startMidTest: false,
         randomize: true,
       });
 
@@ -649,16 +687,17 @@ export const createSubjectMidTest = async (
       );
 
       checkForSubject?.midTest.push(new Types.ObjectId(quizes._id));
+      await checkForSubject?.save();
 
-      checkForSubject?.performance?.push(new Types.ObjectId(quizes._id));
+      if (findTeacher) {
+        findTeacher.midTest.push(new Types.ObjectId(quizes._id));
+        await findTeacher.save();
+      }
 
-      checkForSubject?.save();
-
-      findTeacher?.midTest.push(new Types.ObjectId(quizes._id));
-      findTeacher?.save();
-
-      findSubjectTeacher?.midTest.push(new Types.ObjectId(quizes._id));
-      findSubjectTeacher?.save();
+      if (findSubjectTeacher) {
+        findSubjectTeacher.midTest.push(new Types.ObjectId(quizes._id));
+        await findSubjectTeacher.save();
+      }
 
       const x = setTimeout(async () => {
         await deleteFilesInFolder(filePath);

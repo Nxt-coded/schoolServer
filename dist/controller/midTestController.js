@@ -51,7 +51,13 @@ const csvtojson_1 = __importDefault(require("csvtojson"));
 const lodash_1 = __importDefault(require("lodash"));
 const questionBankController_1 = require("./questionBankController");
 const quizParsingUtils_1 = require("../utils/quizParsingUtils");
-const normalize = (val) => (val || "").trim().toLowerCase();
+const normalize = (val) => (val || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\bfirst\b/g, "1st")
+    .replace(/\bsecond\b/g, "2nd")
+    .replace(/\bthird\b/g, "3rd")
+    .replace(/\s+/g, " ");
 // ──────────────────────────────────────────────────────────────
 // Decode XML numeric character references (&#xNNNN; and &#NNNN;)
 // and standard XML entities into their Unicode equivalents
@@ -428,10 +434,39 @@ const createSubjectMidTest = async (req, res) => {
         const classRoom = await classroomModel_1.default.findById(classID);
         const checkForSubject = await subjectModel_1.default.findById(subjectID);
         const findTeacher = await staffModel_1.default.findById(classRoom?.teacherID);
-        const findSubjectTeacher = await subjectModel_1.default.findById(checkForSubject?.teacherID);
-        // Get school info for session/term
-        const schoolId = classRoom?.school || classRoom?.schoolIDs || findTeacher?.schoolIDs;
-        const school = await schoolModel_1.default.findById(schoolId);
+        const findSubjectTeacher = checkForSubject?.teacherID
+            ? await staffModel_1.default.findById(checkForSubject.teacherID)
+            : null;
+        // Get school info for session/term using all available links
+        let schoolId = classRoom?.school ||
+            classRoom?.schoolIDs ||
+            findTeacher?.schoolIDs ||
+            findTeacher?.school ||
+            findSubjectTeacher?.schoolIDs ||
+            findSubjectTeacher?.school ||
+            checkForSubject?.school ||
+            checkForSubject?.schoolIDs;
+        let school = schoolId ? await schoolModel_1.default.findById(schoolId) : null;
+        if (!school && (classRoom?._id || checkForSubject?._id)) {
+            school = await schoolModel_1.default.findOne({
+                $or: [
+                    ...(classRoom?._id
+                        ? [
+                            { classRooms: classRoom._id },
+                            { classRM: classRoom._id },
+                            { classes: classRoom._id },
+                        ]
+                        : []),
+                    ...(checkForSubject?._id ? [{ subjects: checkForSubject._id }] : []),
+                ],
+            });
+        }
+        if (!school &&
+            (checkForSubject?.schoolName || classRoom?.schoolName)) {
+            school = await schoolModel_1.default.findOne({
+                schoolName: checkForSubject?.schoolName || classRoom?.schoolName,
+            });
+        }
         const presentTerm = classRoom?.presentTerm || school?.presentTerm || "";
         const presentSession = school?.presentSession || "";
         const uploadedPath = req?.file?.path;
@@ -597,17 +632,20 @@ const createSubjectMidTest = async (req, res) => {
                 },
                 totalQuestions: value?.length,
                 status: "midTest",
-                startExam: false,
+                startMidTest: false,
                 randomize: true,
             });
             await (0, questionBankController_1.saveQuestionsToBank)(String(schoolId), checkForSubject._id, quizes._id, String(req.session?.isSchoolID || findSubjectTeacher?._id || findTeacher?._id || schoolId), "midTest", value, theory);
             checkForSubject?.midTest.push(new mongoose_1.Types.ObjectId(quizes._id));
-            checkForSubject?.performance?.push(new mongoose_1.Types.ObjectId(quizes._id));
-            checkForSubject?.save();
-            findTeacher?.midTest.push(new mongoose_1.Types.ObjectId(quizes._id));
-            findTeacher?.save();
-            findSubjectTeacher?.midTest.push(new mongoose_1.Types.ObjectId(quizes._id));
-            findSubjectTeacher?.save();
+            await checkForSubject?.save();
+            if (findTeacher) {
+                findTeacher.midTest.push(new mongoose_1.Types.ObjectId(quizes._id));
+                await findTeacher.save();
+            }
+            if (findSubjectTeacher) {
+                findSubjectTeacher.midTest.push(new mongoose_1.Types.ObjectId(quizes._id));
+                await findSubjectTeacher.save();
+            }
             const x = setTimeout(async () => {
                 await deleteFilesInFolder(filePath);
                 clearTimeout(x);

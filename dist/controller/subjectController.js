@@ -154,10 +154,27 @@ const createBulkClassSubjects = async (req, res) => {
                 status: 404,
             });
         }
-        const classrooms = await classroomModel_1.default.find({ schoolIDs: schoolID });
-        const classroomCache = new Map(classrooms.map((c) => [c.className?.trim(), c]));
+        const schoolClassroomIDs = (school.classRooms || [])
+            .map(getReferenceID)
+            .filter(Boolean);
+        const classrooms = await classroomModel_1.default.find({
+            $or: [
+                { schoolIDs: schoolID },
+                { school: schoolID },
+                ...(schoolClassroomIDs.length > 0
+                    ? [{ _id: { $in: schoolClassroomIDs } }]
+                    : []),
+            ],
+        });
+        const normKey = (val) => String(val ?? "")
+            .trim()
+            .replace(/\s+/g, " ")
+            .toLowerCase();
+        const classroomCache = new Map(classrooms
+            .filter((c) => c.className)
+            .map((c) => [normKey(c.className), c]));
         const data = await (0, csvtojson_1.default)().fromFile(req.file.path);
-        const existingSubjectKeys = new Set(school.subjects.map((s) => `${s.subjectTitle}-${s.designated}`));
+        const existingSubjectKeys = new Set(school.subjects.map((s) => `${normKey(s.subjectTitle)}::${normKey(s.designated)}`));
         let createdCount = 0;
         let skipCount = 0;
         const errors = [];
@@ -165,9 +182,9 @@ const createBulkClassSubjects = async (req, res) => {
         const classSubjectUpdates = new Map();
         for (let i of data) {
             // Clean and normalize input
-            const subjectTitle = i?.subjectTitle?.trim();
-            let subjectTeacherName = (i?.subjectTeacherName || i?.subjectTeacher)?.trim() || "";
-            let designated = i?.designated?.trim() || "";
+            const subjectTitle = (i?.subjectTitle || i?.Subject || i?.subject || "").trim();
+            let subjectTeacherName = (i?.subjectTeacherName || i?.subjectTeacher || i?.Teacher || "")?.trim() || "";
+            let designated = (i?.designated || i?.className || i?.Class || "").trim();
             // Skip completely empty rows
             if (!subjectTitle && !subjectTeacherName && !designated) {
                 continue;
@@ -178,19 +195,20 @@ const createBulkClassSubjects = async (req, res) => {
             }
             // ROBUSTNESS: Handle case where user swapped columns B and C
             // designated should be the class name (exists in classroomCache)
-            let targetClassroom = classroomCache.get(designated);
+            let targetClassroom = classroomCache.get(normKey(designated));
             // If designated is NOT a class, but subjectTeacherName IS a class, they are likely swapped
-            if (!targetClassroom && classroomCache.has(subjectTeacherName)) {
+            if (!targetClassroom && classroomCache.has(normKey(subjectTeacherName))) {
                 const temp = designated;
                 designated = subjectTeacherName;
                 subjectTeacherName = temp;
-                targetClassroom = classroomCache.get(designated);
+                targetClassroom = classroomCache.get(normKey(designated));
             }
             if (!targetClassroom) {
                 errors.push(`Classroom not found for '${designated || "N/A"}' (row Subject: ${subjectTitle})`);
                 continue;
             }
-            const key = `${subjectTitle}-${designated}`;
+            designated = targetClassroom.className || designated;
+            const key = `${normKey(subjectTitle)}::${normKey(designated)}`;
             if (existingSubjectKeys.has(key)) {
                 skipCount++;
                 continue;
