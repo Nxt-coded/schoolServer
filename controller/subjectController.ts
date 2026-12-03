@@ -135,13 +135,20 @@ export const createSchoolSubject = async (
       subjectTitle,
       designated: classroom.className,
       classDetails: classroom,
-      subjectClassID: classroom._id,
-      subjectClassIDs: classroom._id,
+      classID: classroomID,
+      subjectClassID: classroomID,
+      subjectClassIDs: classroomID,
     });
 
-    school.subjects.push(new Types.ObjectId(subjects._id));
-    classroom.classSubjects.push(new Types.ObjectId(subjects._id));
-    await Promise.all([school.save(), classroom.save()]);
+    const createdSubjectId = new Types.ObjectId(subjects._id);
+    await Promise.all([
+      schoolModel.findByIdAndUpdate(schoolID, {
+        $addToSet: { subjects: createdSubjectId },
+      }),
+      classroomModel.findByIdAndUpdate(classroom._id, {
+        $addToSet: { classSubjects: createdSubjectId },
+      }),
+    ]);
 
     return res.status(201).json({
       message: "subjects created successfully",
@@ -278,6 +285,7 @@ export const createBulkClassSubjects = async (
           }
         }
 
+        const targetClassIdStr = targetClassroom._id.toString();
         const subjects = await subjectModel.create({
           schoolName: school.schoolName,
           subjectTeacherName: subjectTeacherName,
@@ -285,8 +293,9 @@ export const createBulkClassSubjects = async (
           subjectTitle: subjectTitle,
           designated: designated,
           classDetails: targetClassroom,
-          subjectClassID: targetClassroom._id,
-          subjectClassIDs: targetClassroom._id,
+          classID: targetClassIdStr,
+          subjectClassID: targetClassIdStr,
+          subjectClassIDs: targetClassIdStr,
         });
 
         // Update staff record if teacher was found
@@ -328,13 +337,13 @@ export const createBulkClassSubjects = async (
     // Update school subjects
     if (newSubjectIds.length > 0) {
       await schoolModel.findByIdAndUpdate(schoolID, {
-        $push: { subjects: { $each: newSubjectIds } },
+        $addToSet: { subjects: { $each: newSubjectIds } },
       });
 
       // Update classrooms (batch by ID)
       for (const [classId, subIds] of classSubjectUpdates.entries()) {
         await classroomModel.findByIdAndUpdate(classId, {
-          $push: { classSubjects: { $each: subIds } },
+          $addToSet: { classSubjects: { $each: subIds } },
         });
       }
     }

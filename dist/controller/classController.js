@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.viewClassPositions = exports.setTopStudents = exports.studentOfWeek = exports.viewClassTopStudent = exports.deleteSchoolClass = exports.updateSchoolClass1stFee = exports.updateSchoolClassTeacher = exports.updateSchoolClassName = exports.viewClassRM = exports.viewOneClassRM = exports.viewSchoolClasses = exports.viewSchoolClassesByName = exports.viewClassesBySubject = exports.viewClassesByStudent = exports.viewClassesByTimeTable = exports.updateSchoolClassesPerformance = exports.createBulkSchoolClassroom = exports.createSchoolClasses = void 0;
+exports.viewClassPositions = exports.setTopStudents = exports.studentOfWeek = exports.viewClassTopStudent = exports.deleteSchoolClass = exports.updateSchoolClass1stFee = exports.updateSchoolClassTeacher = exports.updateSchoolClassName = exports.viewClassRM = exports.viewOneClassRM = exports.viewSchoolClasses = exports.viewSchoolClassesByName = exports.viewClassesBySubject = exports.mergeLinkedSubjectsForClassroom = exports.relinkOrphanedSubjectsForClassroom = exports.getClassRefId = exports.normalizeClassLabel = exports.viewClassesByStudent = exports.viewClassesByTimeTable = exports.updateSchoolClassesPerformance = exports.createBulkSchoolClassroom = exports.createSchoolClasses = void 0;
 const schoolModel_1 = __importDefault(require("../model/schoolModel"));
 const subjectModel_1 = __importDefault(require("../model/subjectModel"));
 const mongoose_1 = require("mongoose");
@@ -21,15 +21,23 @@ const createSchoolClasses = async (req, res) => {
         const school = await schoolModel_1.default.findById(schoolID).populate({
             path: "classRooms",
         });
+        const trimmedClassName = typeof className === "string" ? className.trim() : "";
+        const normalizedInputClassName = (0, exports.normalizeClassLabel)(trimmedClassName);
+        if (!normalizedInputClassName) {
+            return res.status(400).json({
+                message: "class name is required",
+                status: 400,
+            });
+        }
         const checkClass = school?.classRooms.some((el) => {
-            return el.className === className;
+            return (0, exports.normalizeClassLabel)(el?.className) === normalizedInputClassName;
         });
         if (school && school.status === "school-admin") {
             if (!checkClass) {
                 const classes = await classroomModel_1.default.create({
                     schoolName: school.schoolName,
                     classTeacherName,
-                    className,
+                    className: trimmedClassName,
                     class2ndFee,
                     class3rdFee,
                     class1stFee,
@@ -38,7 +46,8 @@ const createSchoolClasses = async (req, res) => {
                 });
                 school.historys.push(new mongoose_1.Types.ObjectId(classes._id));
                 school.classRooms.push(new mongoose_1.Types.ObjectId(classes._id));
-                school.save();
+                await school.save();
+                await (0, exports.relinkOrphanedSubjectsForClassroom)(school, classes);
                 return res.status(201).json({
                     message: "classes created successfully",
                     data: classes,
@@ -90,15 +99,18 @@ const createBulkSchoolClassroom = async (req, res) => {
             });
         }
         const csvData = await (0, csvtojson_1.default)().fromFile(req.file.path);
-        const existingClassNames = new Set(school.classRooms.map((cl) => cl.className));
+        const existingClassNames = new Set(school.classRooms
+            .map((cl) => (0, exports.normalizeClassLabel)(cl?.className))
+            .filter(Boolean));
         const newClassroomIds = [];
         const createdClasses = [];
         let skipCount = 0;
         for (let i of csvData) {
             const className = i?.className?.trim();
-            if (!className)
+            const normalizedName = (0, exports.normalizeClassLabel)(className);
+            if (!normalizedName)
                 continue;
-            if (existingClassNames.has(className)) {
+            if (existingClassNames.has(normalizedName)) {
                 skipCount++;
                 continue;
             }
@@ -122,7 +134,7 @@ const createBulkSchoolClassroom = async (req, res) => {
             });
             newClassroomIds.push(new mongoose_1.Types.ObjectId(classes._id));
             createdClasses.push(classes);
-            existingClassNames.add(className); // Prevent duplicates within the same CSV
+            existingClassNames.add(normalizedName); // Prevent duplicates within the same CSV
         }
         // Update school document once
         if (newClassroomIds.length > 0) {
@@ -132,6 +144,9 @@ const createBulkSchoolClassroom = async (req, res) => {
                     historys: { $each: newClassroomIds },
                 },
             });
+            for (const createdClass of createdClasses) {
+                await (0, exports.relinkOrphanedSubjectsForClassroom)(school, createdClass);
+            }
         }
         // Clean up the uploaded file safely
         if (node_fs_1.default.existsSync(req.file.path)) {
@@ -242,6 +257,7 @@ const normalizeClassLabel = (value) => String(value ?? "")
     .trim()
     .replace(/\s+/g, " ")
     .toLowerCase();
+exports.normalizeClassLabel = normalizeClassLabel;
 const getClassRefId = (subject) => {
     const rawRef = subject?.subjectClassID ||
         subject?.subjectClassIDs ||
@@ -252,6 +268,100 @@ const getClassRefId = (subject) => {
             : subject?.classDetails);
     return rawRef ? String(rawRef) : "";
 };
+exports.getClassRefId = getClassRefId;
+const relinkOrphanedSubjectsForClassroom = async (school, classroom, deletedClassID) => {
+    const targetClassId = classroom?._id ? String(classroom._id) : "";
+    const targetName = (0, exports.normalizeClassLabel)(classroom?.className);
+    if (!targetClassId || !targetName) {
+        return [];
+    }
+    const candidateFilters = [];
+    if (Array.isArray(school?.subjects) && school.subjects.length > 0) {
+        candidateFilters.push({ _id: { $in: school.subjects } });
+    }
+    if (deletedClassID) {
+        candidateFilters.push({ subjectClassID: deletedClassID }, { subjectClassIDs: deletedClassID }, { classID: deletedClassID }, { class: deletedClassID }, { "classDetails._id": deletedClassID });
+    }
+    if (candidateFilters.length === 0) {
+        return [];
+    }
+    const [candidates, currentTargetSubjects] = await Promise.all([
+        subjectModel_1.default.find({ $or: candidateFilters }),
+        subjectModel_1.default.find({
+            $or: [
+                { _id: { $in: classroom?.classSubjects || [] } },
+                { subjectClassID: targetClassId },
+                { subjectClassIDs: targetClassId },
+                { classID: targetClassId },
+            ],
+        }),
+    ]);
+    const existingIds = new Set(currentTargetSubjects.map((s) => String(s._id)));
+    const existingTitles = new Set(currentTargetSubjects
+        .map((s) => (0, exports.normalizeClassLabel)(s?.subjectTitle))
+        .filter(Boolean));
+    const referencedClassIds = [
+        ...new Set(candidates
+            .map(exports.getClassRefId)
+            .filter((id) => mongoose_1.Types.ObjectId.isValid(id) &&
+            id !== targetClassId &&
+            id !== String(deletedClassID || ""))),
+    ];
+    const liveClasses = referencedClassIds.length > 0
+        ? await classroomModel_1.default
+            .find({ _id: { $in: referencedClassIds } })
+            .select("_id")
+        : [];
+    const liveClassSet = new Set(liveClasses.map((c) => String(c._id)));
+    const relinkObjectIds = [];
+    const relinkedIdStrings = [];
+    for (const subject of candidates) {
+        if (!subject?._id)
+            continue;
+        const subjectIdStr = String(subject._id);
+        const refId = (0, exports.getClassRefId)(subject);
+        const pointsToDeleted = Boolean(deletedClassID) && refId === String(deletedClassID);
+        const matchesDesignation = (0, exports.normalizeClassLabel)(subject?.designated) === targetName;
+        if (!matchesDesignation && !pointsToDeleted)
+            continue;
+        // Never steal a subject from another live classroom
+        const isOrphan = !refId || refId === targetClassId || !liveClassSet.has(refId);
+        if (!isOrphan)
+            continue;
+        const alreadyLinked = existingIds.has(subjectIdStr);
+        const titleKey = (0, exports.normalizeClassLabel)(subject?.subjectTitle);
+        // Avoid pulling a duplicate dead-class copy if target class already has a subject with the same title
+        if (!alreadyLinked && titleKey && existingTitles.has(titleKey)) {
+            continue;
+        }
+        relinkObjectIds.push(new mongoose_1.Types.ObjectId(subject._id));
+        relinkedIdStrings.push(subjectIdStr);
+        existingIds.add(subjectIdStr);
+        if (titleKey)
+            existingTitles.add(titleKey);
+    }
+    if (relinkObjectIds.length > 0) {
+        await subjectModel_1.default.updateMany({ _id: { $in: relinkObjectIds } }, {
+            $set: {
+                subjectClassID: targetClassId,
+                subjectClassIDs: targetClassId,
+                classID: targetClassId,
+                designated: classroom.className,
+                class: classroom._id,
+                classDetails: {
+                    _id: classroom._id,
+                    className: classroom.className,
+                    schoolIDs: classroom.schoolIDs,
+                },
+            },
+        });
+        await classroomModel_1.default.findByIdAndUpdate(targetClassId, {
+            $addToSet: { classSubjects: { $each: relinkObjectIds } },
+        });
+    }
+    return relinkedIdStrings;
+};
+exports.relinkOrphanedSubjectsForClassroom = relinkOrphanedSubjectsForClassroom;
 const mergeLinkedSubjectsForClassroom = async (classID, schoolClasses) => {
     const linkedSubjects = await subjectModel_1.default
         .find({
@@ -276,7 +386,7 @@ const mergeLinkedSubjectsForClassroom = async (classID, schoolClasses) => {
         }
     }
     // Also include school subjects whose designated class matches and whose linked classroom no longer exists
-    const targetName = normalizeClassLabel(schoolClasses?.className);
+    const targetName = (0, exports.normalizeClassLabel)(schoolClasses?.className);
     if (targetName) {
         const ownerSchoolId = schoolClasses?.schoolIDs || schoolClasses?.school;
         const ownerSchool = await schoolModel_1.default
@@ -293,13 +403,13 @@ const mergeLinkedSubjectsForClassroom = async (classID, schoolClasses) => {
                 .find({ _id: { $in: ownerSchool.subjects } })
                 .populate("examination")
                 .populate("midTest");
-            const matchingByName = designationCandidates.filter((subject) => normalizeClassLabel(subject?.designated) === targetName &&
+            const matchingByName = designationCandidates.filter((subject) => (0, exports.normalizeClassLabel)(subject?.designated) === targetName &&
                 subject?._id &&
                 !subjectsByID.has(subject._id.toString()));
             if (matchingByName.length > 0) {
                 const referencedClassIds = [
                     ...new Set(matchingByName
-                        .map(getClassRefId)
+                        .map(exports.getClassRefId)
                         .filter((id) => mongoose_1.Types.ObjectId.isValid(id))),
                 ];
                 const existingClasses = referencedClassIds.length > 0
@@ -308,10 +418,17 @@ const mergeLinkedSubjectsForClassroom = async (classID, schoolClasses) => {
                         .select("_id")
                     : [];
                 const existingClassSet = new Set(existingClasses.map((c) => String(c._id)));
+                const existingTitleSet = new Set([...subjectsByID.values()]
+                    .map((s) => (0, exports.normalizeClassLabel)(s?.subjectTitle))
+                    .filter(Boolean));
                 for (const subject of matchingByName) {
-                    const refId = getClassRefId(subject);
-                    if (!refId || !existingClassSet.has(refId)) {
+                    const refId = (0, exports.getClassRefId)(subject);
+                    const titleKey = (0, exports.normalizeClassLabel)(subject?.subjectTitle);
+                    if ((!refId || !existingClassSet.has(refId)) &&
+                        (!titleKey || !existingTitleSet.has(titleKey))) {
                         subjectsByID.set(subject._id.toString(), subject);
+                        if (titleKey)
+                            existingTitleSet.add(titleKey);
                     }
                 }
             }
@@ -319,6 +436,7 @@ const mergeLinkedSubjectsForClassroom = async (classID, schoolClasses) => {
     }
     schoolClasses.classSubjects = [...subjectsByID.values()];
 };
+exports.mergeLinkedSubjectsForClassroom = mergeLinkedSubjectsForClassroom;
 const viewClassesBySubject = async (req, res) => {
     try {
         const { classID } = req.params;
@@ -344,7 +462,7 @@ const viewClassesBySubject = async (req, res) => {
                 status: 404,
             });
         }
-        await mergeLinkedSubjectsForClassroom(classID, schoolClasses);
+        await (0, exports.mergeLinkedSubjectsForClassroom)(classID, schoolClasses);
         return res.status(200).json({
             message: "finding classes by Name",
             status: 200,
@@ -492,7 +610,7 @@ const viewClassRM = async (req, res) => {
                 status: 404,
             });
         }
-        await mergeLinkedSubjectsForClassroom(classID, schoolClasses);
+        await (0, exports.mergeLinkedSubjectsForClassroom)(classID, schoolClasses);
         return res.status(200).json({
             message: "School classes info found",
             status: 200,
@@ -511,44 +629,61 @@ exports.viewClassRM = viewClassRM;
 const updateSchoolClassName = async (req, res) => {
     try {
         const { schoolID, classID } = req.params;
-        const { className } = req.body;
-        const school = await schoolModel_1.default.findById(schoolID);
+        const rawClassName = req.body?.className;
+        const trimmedClassName = typeof rawClassName === "string" ? rawClassName.trim() : "";
+        if (!trimmedClassName) {
+            return res.status(400).json({
+                message: "class name is required",
+                status: 400,
+            });
+        }
+        const school = await schoolModel_1.default.findById(schoolID).populate({
+            path: "classRooms",
+        });
         if (school && school.schoolName && school.status === "school-admin") {
+            const normalizedTargetName = (0, exports.normalizeClassLabel)(trimmedClassName);
+            const duplicateClass = (school.classRooms || []).some((el) => String(el?._id || el) !== String(classID) &&
+                (0, exports.normalizeClassLabel)(el?.className) === normalizedTargetName);
+            if (duplicateClass) {
+                return res.status(409).json({
+                    message: "duplicated class name",
+                    status: 409,
+                });
+            }
             const subjects = await classroomModel_1.default.findByIdAndUpdate(classID, {
-                className,
+                className: trimmedClassName,
             }, { new: true });
             for (let i of school.students) {
                 let student = await studentModel_1.default.findById(i);
                 if (student?.presentClassID === classID) {
-                    await studentModel_1.default.findByIdAndUpdate(i, { classAssigned: className }, { new: true });
+                    await studentModel_1.default.findByIdAndUpdate(i, { classAssigned: trimmedClassName }, { new: true });
                 }
             }
             for (let i of school.staff) {
                 let staff = await staffModel_1.default.findById(i);
-                if (staff?.presentClassID === classID) {
-                    let myClass = staff?.classesAssigned.find((el) => {
-                        return el.classID === classID;
-                    });
-                    myClass = { className, classID };
-                    let xx = staff?.classesAssigned.filter((el) => {
-                        return el.classID !== classID;
-                    });
-                    let subj = staff?.subjectAssigned.find((el) => {
-                        return el.classID === classID;
-                    });
-                    subj = { ...subj, classMeant: className };
-                    let yy = staff?.subjectAssigned.filter((el) => {
-                        return el.classID !== classID;
-                    });
-                    await staffModel_1.default.findByIdAndUpdate(i, {
-                        classesAssigned: [...xx, myClass],
-                        subjectAssigned: [
-                            ...staff?.subjectAssigned.filter((el) => {
-                                return el.classID !== classID;
-                            }),
-                            subj,
-                        ],
-                    }, { new: true });
+                if (!staff)
+                    continue;
+                const isPresentClassTeacher = staff?.presentClassID === classID;
+                const hasClassAssigned = (staff?.classesAssigned || []).some((el) => String(el?.classID || "") === String(classID));
+                const hasSubjectAssigned = (staff?.subjectAssigned || []).some((el) => String(el?.classID || "") === String(classID));
+                if (isPresentClassTeacher || hasClassAssigned || hasSubjectAssigned) {
+                    const updatePayload = {};
+                    if (isPresentClassTeacher || hasClassAssigned) {
+                        const filteredClasses = (staff?.classesAssigned || []).filter((el) => String(el?.classID || "") !== String(classID));
+                        updatePayload.classesAssigned = [
+                            ...filteredClasses,
+                            { className: trimmedClassName, classID },
+                        ];
+                    }
+                    if (hasSubjectAssigned) {
+                        updatePayload.subjectAssigned = (staff?.subjectAssigned || []).map((el) => String(el?.classID || "") === String(classID)
+                            ? {
+                                ...(typeof el?.toObject === "function" ? el.toObject() : el),
+                                classMeant: trimmedClassName,
+                            }
+                            : el);
+                    }
+                    await staffModel_1.default.findByIdAndUpdate(i, updatePayload, { new: true });
                 }
             }
             const classSubjectIDs = subjects?.classSubjects || [];
@@ -561,7 +696,12 @@ const updateSchoolClassName = async (req, res) => {
             if (mongoose_1.Types.ObjectId.isValid(classID)) {
                 subjectMatchFilters.push({ class: new mongoose_1.Types.ObjectId(classID) });
             }
-            await subjectModel_1.default.updateMany({ $or: subjectMatchFilters }, { $set: { designated: className } });
+            await subjectModel_1.default.updateMany({ $or: subjectMatchFilters }, {
+                $set: {
+                    designated: trimmedClassName,
+                    "classDetails.className": trimmedClassName,
+                },
+            });
             return res.status(201).json({
                 message: "class name updated successfully",
                 data: subjects,
@@ -782,12 +922,51 @@ const deleteSchoolClass = async (req, res) => {
         const { schoolID, classID } = req.params;
         const school = await schoolModel_1.default.findById(schoolID);
         if (school && school.schoolName && school.status === "school-admin") {
-            const subjects = await classroomModel_1.default.findByIdAndDelete(classID);
-            school.classRooms.pull(new mongoose_1.Types.ObjectId(subjects?._id));
-            school.save();
+            const deletedClass = await classroomModel_1.default.findByIdAndDelete(classID);
+            if (deletedClass?._id) {
+                school.classRooms.pull(new mongoose_1.Types.ObjectId(deletedClass._id));
+            }
+            await school.save();
+            if (deletedClass) {
+                const deletedNameNorm = (0, exports.normalizeClassLabel)(deletedClass.className);
+                const remainingClassIds = (school.classRooms || [])
+                    .map((id) => String(id?._id || id))
+                    .filter((id) => mongoose_1.Types.ObjectId.isValid(id) && id !== String(classID));
+                const remainingClasses = remainingClassIds.length > 0
+                    ? await classroomModel_1.default.find({ _id: { $in: remainingClassIds } })
+                    : [];
+                const survivingSibling = deletedNameNorm
+                    ? remainingClasses.find((c) => (0, exports.normalizeClassLabel)(c?.className) === deletedNameNorm)
+                    : null;
+                if (survivingSibling) {
+                    await (0, exports.relinkOrphanedSubjectsForClassroom)(school, survivingSibling, String(classID));
+                }
+                else {
+                    // Preserve `designated` so recreating the class auto-reattaches these subjects cleanly
+                    await subjectModel_1.default.updateMany({
+                        $or: [
+                            { subjectClassID: classID },
+                            { subjectClassIDs: classID },
+                            { classID: classID },
+                            { class: classID },
+                            { "classDetails._id": classID },
+                        ],
+                    }, {
+                        $set: {
+                            subjectClassID: "",
+                            subjectClassIDs: "",
+                            classID: "",
+                        },
+                        $unset: {
+                            class: "",
+                            classDetails: "",
+                        },
+                    });
+                }
+            }
             return res.status(201).json({
                 message: "class deleted successfully",
-                data: subjects,
+                data: deletedClass,
                 status: 201,
             });
         }

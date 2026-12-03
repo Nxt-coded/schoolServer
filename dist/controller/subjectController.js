@@ -112,12 +112,19 @@ const createSchoolSubject = async (req, res) => {
             subjectTitle,
             designated: classroom.className,
             classDetails: classroom,
-            subjectClassID: classroom._id,
-            subjectClassIDs: classroom._id,
+            classID: classroomID,
+            subjectClassID: classroomID,
+            subjectClassIDs: classroomID,
         });
-        school.subjects.push(new mongoose_1.Types.ObjectId(subjects._id));
-        classroom.classSubjects.push(new mongoose_1.Types.ObjectId(subjects._id));
-        await Promise.all([school.save(), classroom.save()]);
+        const createdSubjectId = new mongoose_1.Types.ObjectId(subjects._id);
+        await Promise.all([
+            schoolModel_1.default.findByIdAndUpdate(schoolID, {
+                $addToSet: { subjects: createdSubjectId },
+            }),
+            classroomModel_1.default.findByIdAndUpdate(classroom._id, {
+                $addToSet: { classSubjects: createdSubjectId },
+            }),
+        ]);
         return res.status(201).json({
             message: "subjects created successfully",
             data: subjects,
@@ -229,6 +236,7 @@ const createBulkClassSubjects = async (req, res) => {
                         // errors.push(`Teacher '${subjectTeacherName}' not found in this school list`);
                     }
                 }
+                const targetClassIdStr = targetClassroom._id.toString();
                 const subjects = await subjectModel_1.default.create({
                     schoolName: school.schoolName,
                     subjectTeacherName: subjectTeacherName,
@@ -236,8 +244,9 @@ const createBulkClassSubjects = async (req, res) => {
                     subjectTitle: subjectTitle,
                     designated: designated,
                     classDetails: targetClassroom,
-                    subjectClassID: targetClassroom._id,
-                    subjectClassIDs: targetClassroom._id,
+                    classID: targetClassIdStr,
+                    subjectClassID: targetClassIdStr,
+                    subjectClassIDs: targetClassIdStr,
                 });
                 // Update staff record if teacher was found
                 if (teacherID) {
@@ -269,12 +278,12 @@ const createBulkClassSubjects = async (req, res) => {
         // Update school subjects
         if (newSubjectIds.length > 0) {
             await schoolModel_1.default.findByIdAndUpdate(schoolID, {
-                $push: { subjects: { $each: newSubjectIds } },
+                $addToSet: { subjects: { $each: newSubjectIds } },
             });
             // Update classrooms (batch by ID)
             for (const [classId, subIds] of classSubjectUpdates.entries()) {
                 await classroomModel_1.default.findByIdAndUpdate(classId, {
-                    $push: { classSubjects: { $each: subIds } },
+                    $addToSet: { classSubjects: { $each: subIds } },
                 });
             }
         }
