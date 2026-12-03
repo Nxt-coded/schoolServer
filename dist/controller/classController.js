@@ -238,6 +238,87 @@ const viewClassesByStudent = async (req, res) => {
     }
 };
 exports.viewClassesByStudent = viewClassesByStudent;
+const normalizeClassLabel = (value) => String(value ?? "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+const getClassRefId = (subject) => {
+    const rawRef = subject?.subjectClassID ||
+        subject?.subjectClassIDs ||
+        subject?.classID ||
+        subject?.class ||
+        (subject?.classDetails && typeof subject.classDetails === "object"
+            ? subject.classDetails._id
+            : subject?.classDetails);
+    return rawRef ? String(rawRef) : "";
+};
+const mergeLinkedSubjectsForClassroom = async (classID, schoolClasses) => {
+    const linkedSubjects = await subjectModel_1.default
+        .find({
+        $or: [
+            { subjectClassID: classID },
+            { subjectClassIDs: classID },
+            { classID },
+            { class: classID },
+            { "classDetails._id": classID },
+        ],
+    })
+        .populate("examination")
+        .populate("midTest")
+        .sort({ createdAt: -1 });
+    const subjectsByID = new Map();
+    for (const subject of [
+        ...(schoolClasses.classSubjects || []),
+        ...linkedSubjects,
+    ]) {
+        if (subject?._id) {
+            subjectsByID.set(subject._id.toString(), subject);
+        }
+    }
+    // Also include school subjects whose designated class matches and whose linked classroom no longer exists
+    const targetName = normalizeClassLabel(schoolClasses?.className);
+    if (targetName) {
+        const ownerSchoolId = schoolClasses?.schoolIDs || schoolClasses?.school;
+        const ownerSchool = await schoolModel_1.default
+            .findOne({
+            $or: [
+                ...(ownerSchoolId ? [{ _id: ownerSchoolId }] : []),
+                { classRooms: schoolClasses._id },
+                { classRM: schoolClasses._id },
+            ],
+        })
+            .select("subjects");
+        if (ownerSchool?.subjects?.length) {
+            const designationCandidates = await subjectModel_1.default
+                .find({ _id: { $in: ownerSchool.subjects } })
+                .populate("examination")
+                .populate("midTest");
+            const matchingByName = designationCandidates.filter((subject) => normalizeClassLabel(subject?.designated) === targetName &&
+                subject?._id &&
+                !subjectsByID.has(subject._id.toString()));
+            if (matchingByName.length > 0) {
+                const referencedClassIds = [
+                    ...new Set(matchingByName
+                        .map(getClassRefId)
+                        .filter((id) => mongoose_1.Types.ObjectId.isValid(id))),
+                ];
+                const existingClasses = referencedClassIds.length > 0
+                    ? await classroomModel_1.default
+                        .find({ _id: { $in: referencedClassIds } })
+                        .select("_id")
+                    : [];
+                const existingClassSet = new Set(existingClasses.map((c) => String(c._id)));
+                for (const subject of matchingByName) {
+                    const refId = getClassRefId(subject);
+                    if (!refId || !existingClassSet.has(refId)) {
+                        subjectsByID.set(subject._id.toString(), subject);
+                    }
+                }
+            }
+        }
+    }
+    schoolClasses.classSubjects = [...subjectsByID.values()];
+};
 const viewClassesBySubject = async (req, res) => {
     try {
         const { classID } = req.params;
@@ -263,27 +344,7 @@ const viewClassesBySubject = async (req, res) => {
                 status: 404,
             });
         }
-        const linkedSubjects = await subjectModel_1.default
-            .find({
-            $or: [
-                { subjectClassID: classID },
-                { subjectClassIDs: classID },
-                { classID },
-                { class: classID },
-                { "classDetails._id": classID },
-            ],
-        })
-            .populate("examination")
-            .populate("midTest")
-            .sort({ createdAt: -1 });
-        const subjectsByID = new Map();
-        for (const subject of [
-            ...(schoolClasses.classSubjects || []),
-            ...linkedSubjects,
-        ]) {
-            subjectsByID.set(subject._id.toString(), subject);
-        }
-        schoolClasses.classSubjects = [...subjectsByID.values()];
+        await mergeLinkedSubjectsForClassroom(classID, schoolClasses);
         return res.status(200).json({
             message: "finding classes by Name",
             status: 200,
@@ -431,27 +492,7 @@ const viewClassRM = async (req, res) => {
                 status: 404,
             });
         }
-        const linkedSubjects = await subjectModel_1.default
-            .find({
-            $or: [
-                { subjectClassID: classID },
-                { subjectClassIDs: classID },
-                { classID },
-                { class: classID },
-                { "classDetails._id": classID },
-            ],
-        })
-            .populate("examination")
-            .populate("midTest")
-            .sort({ createdAt: -1 });
-        const subjectsByID = new Map();
-        for (const subject of [
-            ...(schoolClasses.classSubjects || []),
-            ...linkedSubjects,
-        ]) {
-            subjectsByID.set(subject._id.toString(), subject);
-        }
-        schoolClasses.classSubjects = [...subjectsByID.values()];
+        await mergeLinkedSubjectsForClassroom(classID, schoolClasses);
         return res.status(200).json({
             message: "School classes info found",
             status: 200,
