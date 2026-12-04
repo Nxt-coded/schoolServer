@@ -1,14 +1,17 @@
 // @ts-nocheck
 import AdmZip from "adm-zip";
+import csv from "csvtojson";
 import * as fs from "fs";
 import * as path from "path";
 import { Response } from "express";
+import { Types } from "mongoose";
 import { uploadDataUri } from "../utils/streamifier";
 import {
   attachPassageContext,
   attachSectionContext,
   normalizeQuestionAnswers,
 } from "../utils/quizParsingUtils";
+import { saveQuestionsToBank } from "./questionBankController";
 
 import classroomModel from "../model/classroomModel";
 import staffModel from "../model/staffModel";
@@ -105,7 +108,7 @@ async function extractRawTextFromDocx(filePath: string): Promise<string> {
     }
     let fullText = "";
 
-    const paragraphs = documentXml.split(/<w:p[\s>]|<w:br[^>]*\/>/);
+    const paragraphs = documentXml.match(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g) || documentXml.split(/<w:p[\s>]/);
     for (const para of paragraphs) {
       if (!para.trim()) continue;
       let paraText = processParagraph(para);
@@ -178,16 +181,24 @@ async function extractRawTextFromDocx(filePath: string): Promise<string> {
 function processParagraph(paraXml: string): string {
   const elements: { pos: number; content: string }[] = [];
 
-  // 1. Text runs (w:t) — with formatting detection (underline, bold, italic)
-  const textRunRegex = /<w:r[^>]*>(.*?)<\/w:r>/gs;
+  // Preserve soft line breaks inside a paragraph without cutting <w:p> tags
+  const brRegex = /<w:br[^>]*\/>/g;
+  let brMatch;
+  while ((brMatch = brRegex.exec(paraXml)) !== null) {
+    elements.push({ pos: brMatch.index, content: "\n" });
+  }
+
+  // Text runs (w:r) — handles normal text, symbols, bold/italic/underline, and styled sub/superscript
+  const textRunRegex = /<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g;
   let match;
   while ((match = textRunRegex.exec(paraXml)) !== null) {
     const rInner = match[1];
-    if (match[0].includes("<m:oMath") || match[0].includes("<w:vertAlign")) continue;
-    
-    // Extract text from <w:t> elements
-    const tMatch = rInner.match(/<w:t[^>]*>([^<]*)<\/w:t>/);
-    let text = tMatch ? tMatch[1] : "";
+    if (match[0].includes("<m:oMath")) continue;
+
+    // Collect all <w:t> elements inside the run
+    let text = [...rInner.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/g)]
+      .map((m) => m[1])
+      .join("");
 
     // Handle <w:sym> elements — Word stores special symbols (₦, −, ², etc.)
     const symRegex = /<w:sym[^>]*w:char="([0-9A-Fa-f]+)"[^>]*\/>/g;
@@ -203,16 +214,23 @@ function processParagraph(paraXml: string): string {
       }
     }
 
-    // Decode XML numeric character references
     if (text) {
       text = decodeXmlEntities(text);
     }
 
     if (!text) continue;
-    
-    const rPrMatch = rInner.match(/<w:rPr[^>]*>(.*?)<\/w:rPr>/s);
+
+    const rPrMatch = rInner.match(/<w:rPr\b[^>]*>([\s\S]*?)<\/w:rPr>/);
     if (rPrMatch) {
       const rPr = rPrMatch[1];
+      if (/<w:vertAlign[^>]*w:val="subscript"/.test(rPr)) {
+        elements.push({ pos: match.index, content: toUnicodeSubscript(text) });
+        continue;
+      }
+      if (/<w:vertAlign[^>]*w:val="superscript"/.test(rPr)) {
+        elements.push({ pos: match.index, content: toUnicodeSuperscript(text) });
+        continue;
+      }
       if (/<w:u\s/.test(rPr) && !/<w:u\s[^>]*w:val="none"/.test(rPr)) text = `<u>${text}</u>`;
       if (/<w:b[\s\/]/.test(rPr) && !/<w:b\s[^>]*w:val="false"/.test(rPr)) text = `<b>${text}</b>`;
       if (/<w:i[\s\/]/.test(rPr) && !/<w:i\s[^>]*w:val="false"/.test(rPr)) text = `<i>${text}</i>`;
@@ -220,22 +238,8 @@ function processParagraph(paraXml: string): string {
     elements.push({ pos: match.index, content: text });
   }
 
-  // 2. Subscript w:r elements
-  const subRegex =
-    /<w:r[^>]*><w:rPr[^>]*><w:vertAlign w:val="subscript"\/><\/w:rPr>.*?<w:t[^>]*>([^<]+?)<\/w:t><\/w:r>/g;
-  while ((match = subRegex.exec(paraXml)) !== null) {
-    elements.push({ pos: match.index, content: toUnicodeSubscript(match[1]) });
-  }
-
-  // 3. Superscript w:r elements
-  const supRegex =
-    /<w:r[^>]*><w:rPr[^>]*><w:vertAlign w:val="superscript"\/><\/w:rPr>.*?<w:t[^>]*>([^<]+?)<\/w:t><\/w:r>/g;
-  while ((match = supRegex.exec(paraXml)) !== null) {
-    elements.push({ pos: match.index, content: toUnicodeSuperscript(match[1]) });
-  }
-
-  // 4. Math runs (m:oMath)
-  const mathRunRegex = /<m:oMath>(.*?)<\/m:oMath>/gs;
+  // Math runs (m:oMath)
+  const mathRunRegex = /<m:oMath>([\s\S]*?)<\/m:oMath>/g;
   while ((match = mathRunRegex.exec(paraXml)) !== null) {
     elements.push({ pos: match.index, content: processMathElement(match[1]) });
   }
@@ -524,7 +528,7 @@ export const createSubjectExamination = async (req: any, res: Response) => {
   let uploadedPath: string | undefined;
   try {
     const { classID, subjectID } = req.params;
-    const { instruction, duration, mark } = req.body;
+    const { instruction, duration, mark, theory, randomize } = req.body;
 
     // Log request context for diagnostics
     console.log("createSubjectExamination called", {
@@ -539,8 +543,8 @@ export const createSubjectExamination = async (req: any, res: Response) => {
 
     const missing: any = {};
     if (!req.file) missing.file = true;
-    if (!classID) missing.classID = true;
-    if (!subjectID) missing.subjectID = true;
+    if (!classID || classID === "undefined") missing.classID = true;
+    if (!subjectID || subjectID === "undefined") missing.subjectID = true;
     if (!duration) missing.duration = true;
     if (!mark) missing.mark = true;
     if (Object.keys(missing).length > 0)
@@ -552,35 +556,65 @@ export const createSubjectExamination = async (req: any, res: Response) => {
     const ext = path.extname(req.file.originalname || "").toLowerCase();
     console.log("Uploaded file ext:", ext);
 
-    // DOC legacy format (.doc) is not a zip and will fail to parse with AdmZip.
     if (ext === ".doc") {
-      console.error(
-        "Legacy .doc format uploaded — please convert to .docx or CSV."
-      );
       return res.status(400).json({
-        message: "Unsupported file format: .doc. Please use .docx or .csv",
+        message: "Unsupported file format: .doc. Please convert to .docx or .csv",
+      });
+    }
+    if (ext !== ".docx" && ext !== ".csv") {
+      return res.status(400).json({
+        message: `Unsupported file format: ${ext || "unknown"}. Please upload a .docx or .csv file.`,
       });
     }
     const subject = await subjectModel.findById(subjectID);
     if (!subject) return res.status(404).json({ message: "Subject not found" });
 
     let questions: any[] = [];
+    let rawDocxPreview = "";
 
-    if (ext === ".docx" || ext === ".doc") {
+    if (ext === ".csv") {
+      const rows = await csv().fromFile(uploadedPath);
+      questions = normalizeQuestionAnswers(
+        (rows || []).map((row: any) => {
+          const optsRaw = row?.options ?? row?.Options ?? "";
+          const opts = Array.isArray(optsRaw)
+            ? optsRaw
+            : String(optsRaw)
+                .split(/;;|\|\|/)
+                .map((o) => o.trim())
+                .filter(Boolean);
+          const rawUrl =
+            row?.url || row?.image || row?.imageUrl || row?.Image || row?.URL || row?.Url;
+          const images = rawUrl
+            ? (Array.isArray(rawUrl) ? rawUrl : [String(rawUrl)]).map((u) =>
+                sanitizeUrl(String(u))
+              )
+            : [];
+          return {
+            question:
+              row?.Question ||
+              row?.question ||
+              row?.questionText ||
+              row?.questionTitle ||
+              "",
+            options: opts,
+            answer: row?.Answer ?? row?.answer ?? "",
+            explanation: row?.Explanation ?? row?.explanation ?? "",
+            images,
+            url: images[0],
+          };
+        })
+      );
+    } else {
       const raw = await extractRawTextFromDocx(uploadedPath);
+      rawDocxPreview = raw.slice(0, 300);
 
-      // Debug: log first 2000 chars to see what raw text looks like
-      console.log("=== RAW DOCX TEXT (first 2000 chars) ===");
-      console.log(raw.slice(0, 2000));
-      console.log("=== END RAW ===");
-
-      // Virtual splitting — same as midTestController
+      // Virtual splitting — avoid breaking abbreviations like "A.M." or "U.S.A."
       let splitText = raw;
       splitText = splitText.replace(/(\S)\s*([A-E][\.\)]\s+)/g, "$1\n$2");
       splitText = splitText.replace(/([a-zA-Z!?."'>\)])\s+(\b\d+[\\.\\)]\s+)/g, "$1\n$2");
       splitText = splitText.replace(/(\S)\s*(Answer:\s*)/gi, "$1\n$2");
       splitText = splitText.replace(/(\S)\s*(Explanation:\s*)/gi, "$1\n$2");
-      // Split before no-dot option letters e.g. "D bringing A convenience"
       splitText = splitText.replace(/([a-z,\.!\?])\s+([A-E]\s+[A-Z])/g, "$1\n$2");
 
       const lines = splitText
@@ -624,6 +658,7 @@ export const createSubjectExamination = async (req: any, res: Response) => {
             const su = urls.map((u) => sanitizeUrl(u));
             current.images = su;
             current.url = su[0];
+            current.question = current.question.replace(/\[(https?:\/\/[^\]]+)\]/g, "").trim();
           }
         } else if (/^[A-E][\.\)]?\s*$/.test(line)) {
           // Lone option letter on its own line — text will be on the next line
@@ -654,15 +689,15 @@ export const createSubjectExamination = async (req: any, res: Response) => {
           question.num !== undefined || (question.options?.length || 0) >= 2
       );
       questions = normalizeQuestionAnswers(
-        attachSectionContext(raw, attachPassageContext(raw, questions))
+        attachSectionContext(splitText, attachPassageContext(splitText, questions))
       );
     }
 
     console.log("Parsed questions count:", questions.length);
     if (questions.length === 0) {
       console.error(
-        "No questions parsed — returning error. First 300 chars of raw: ",
-        (await extractRawTextFromDocx(uploadedPath)).slice(0, 300)
+        "No questions parsed — returning error. Preview:",
+        rawDocxPreview
       );
       return res.status(400).json({
         message: "No questions parsed",
@@ -736,17 +771,20 @@ export const createSubjectExamination = async (req: any, res: Response) => {
     try {
       exam = await examModel.create({
         subjectID: subject._id,
+        subject: subject._id,
         subjectTitle: subject.subjectTitle,
         term: presentTerm,
         session: presentSession,
         quiz: {
           instruction: { duration, mark, instruction },
           question: questions,
+          ...(theory !== undefined ? { theory } : {}),
         },
         totalQuestions: questions.length,
         status: "examination",
         startExam: false,
-        randomize: true,
+        randomize:
+          randomize === false || randomize === "false" ? false : true,
       });
     } catch (createErr: any) {
       console.error("Failed to create exam in DB:", createErr);
@@ -756,13 +794,46 @@ export const createSubjectExamination = async (req: any, res: Response) => {
       });
     }
 
+    const saveTasks: Promise<any>[] = [];
     subject.examination.push(exam._id);
-    await subject.save();
+    saveTasks.push(subject.save());
+
+    const teacherIds = [
+      classroom?.teacherID ? String(classroom.teacherID) : "",
+      subject?.teacherID ? String(subject.teacherID) : "",
+    ].filter((v, idx, arr) => v && Types.ObjectId.isValid(v) && arr.indexOf(v) === idx);
+
+    for (const tId of teacherIds) {
+      saveTasks.push(
+        staffModel.findByIdAndUpdate(tId, {
+          $addToSet: { examination: exam._id },
+        })
+      );
+    }
+
+    if (school?._id) {
+      try {
+        await saveQuestionsToBank(
+          String(school._id),
+          subject._id,
+          exam._id,
+          String((req as any).session?.isSchoolID || teacherIds[0] || school._id),
+          "examination",
+          questions,
+          theory || ""
+        );
+      } catch (bankErr) {
+        console.error("Failed to sync exam questions to question bank:", bankErr);
+      }
+    }
+
+    await Promise.all(saveTasks);
 
     return res.status(201).json({
       message: "Exam created successfully!",
       questionsImported: questions.length,
       data: exam,
+      status: 201,
     });
   } catch (err: any) {
     console.error(err);
@@ -771,7 +842,15 @@ export const createSubjectExamination = async (req: any, res: Response) => {
       .json({ message: "Server error", error: err.message });
   } finally {
     if (uploadedPath && fs.existsSync(uploadedPath)) {
-      setTimeout(() => fs.unlinkSync(uploadedPath!), 2000);
+      setTimeout(() => {
+        try {
+          if (uploadedPath && fs.existsSync(uploadedPath)) {
+            fs.unlinkSync(uploadedPath);
+          }
+        } catch (unlinkErr) {
+          console.error("Failed to remove temp exam upload:", unlinkErr);
+        }
+      }, 2000);
     }
   }
 };

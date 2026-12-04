@@ -19,6 +19,7 @@ const streamifier_1 = require("../utils/streamifier");
 const mongoose_1 = require("mongoose");
 const questionBankController_1 = require("./questionBankController");
 const quizParsingUtils_1 = require("../utils/quizParsingUtils");
+const questionBankModel_1 = __importDefault(require("../model/questionBankModel"));
 const normalize = (val) => (val || "")
     .trim()
     .toLowerCase()
@@ -348,18 +349,33 @@ const createSubjectExam = async (req, res) => {
                 startExam: false,
                 randomize: randomize !== undefined ? randomize : true,
             });
-            await (0, questionBankController_1.saveQuestionsToBank)(String(schoolId), checkForSubject._id, quizes._id, String(req.session?.isSchoolID || findSubjectTeacher?._id || findTeacher?._id || schoolId), "examination", value, theory);
+            try {
+                await (0, questionBankController_1.saveQuestionsToBank)(String(schoolId), checkForSubject._id, quizes._id, String(req.session?.isSchoolID || findSubjectTeacher?._id || findTeacher?._id || schoolId), "examination", value, theory);
+            }
+            catch (bankErr) {
+                console.error("Failed to save examination questions to bank:", bankErr);
+            }
+            const saveTasks = [];
             checkForSubject?.examination.push(new mongoose_1.Types.ObjectId(quizes._id));
-            checkForSubject?.performance?.push(new mongoose_1.Types.ObjectId(quizes._id));
-            checkForSubject?.save();
-            findTeacher?.examination.push(new mongoose_1.Types.ObjectId(quizes._id));
-            findTeacher?.save();
-            findSubjectTeacher?.examination.push(new mongoose_1.Types.ObjectId(quizes._id));
-            findSubjectTeacher?.save();
-            const x = setTimeout(async () => {
-                await deleteFilesInFolder(filePath);
-                clearTimeout(x);
-            }, 15000);
+            saveTasks.push(checkForSubject.save());
+            if (findTeacher) {
+                findTeacher.examination.push(new mongoose_1.Types.ObjectId(quizes._id));
+                saveTasks.push(findTeacher.save());
+            }
+            if (findSubjectTeacher &&
+                String(findSubjectTeacher._id) !== String(findTeacher?._id || "")) {
+                findSubjectTeacher.examination.push(new mongoose_1.Types.ObjectId(quizes._id));
+                saveTasks.push(findSubjectTeacher.save());
+            }
+            await Promise.all(saveTasks);
+            if (uploadedPath && node_fs_1.default.existsSync(uploadedPath)) {
+                try {
+                    node_fs_1.default.unlinkSync(uploadedPath);
+                }
+                catch (cleanupErr) {
+                    console.error("Failed to cleanup uploaded exam file:", cleanupErr);
+                }
+            }
             return res.status(201).json({
                 message: "exam entry successfully",
                 data: quizes,
@@ -460,20 +476,17 @@ const readSubjectExamination = async (req, res) => {
         const allExams = lodash_1.default.filter(subject?.examination, {
             status: "examination",
         });
-        const matchesCurrentTerm = (e) => !presentTerm || normalize(e?.term || "") === presentTerm;
-        const matchesCurrentSession = (e) => !presentSession ||
-            !e?.session ||
-            normalize(e?.session || "") === presentSession;
-        // First try to match both term and session
-        let currentPeriodExams = allExams.filter((e) => matchesCurrentTerm(e) && matchesCurrentSession(e));
-        // If no match with session, but term matches, fallback to matching term
-        if (currentPeriodExams.length === 0 && presentTerm) {
-            currentPeriodExams = allExams.filter((e) => matchesCurrentTerm(e));
-        }
-        // If still no match and allExams has items, fallback to all exams
-        if (currentPeriodExams.length === 0 && allExams.length > 0) {
-            currentPeriodExams = allExams;
-        }
+        const matchesCurrentTerm = (e) => presentTerm ? normalize(e?.term || "") === presentTerm : Boolean(e?.session);
+        const matchesCurrentSession = (e) => presentSession
+            ? !e?.session || normalize(e?.session || "") === presentSession
+            : Boolean(e?.term);
+        // Only return examinations belonging to the active term/session;
+        // prefer exact session matches over legacy term-only uploads when both exist.
+        const exactSessionExams = allExams.filter((e) => matchesCurrentTerm(e) &&
+            (!presentSession || normalize(e?.session || "") === presentSession));
+        const currentPeriodExams = exactSessionExams.length > 0
+            ? exactSessionExams
+            : allExams.filter((e) => matchesCurrentTerm(e) && matchesCurrentSession(e));
         const exam = currentPeriodExams.find((e) => e?.startExam === true) ||
             currentPeriodExams[0];
         return res.status(201).json({
@@ -554,24 +567,41 @@ exports.readExamination = readExamination;
 const deleteExamination = async (req, res) => {
     try {
         const { examID, subjectID } = req.params;
-        const quizSubject = await subjectModel_1.default.findById(subjectID);
-        const quizTeacher = await staffModel_1.default.findById(quizSubject?.teacherID);
+        if (!examID) {
+            return res.status(400).json({
+                message: "examID is required",
+                status: 400,
+            });
+        }
         const quiz = await examinationModel_1.default.findByIdAndDelete(examID);
-        quizSubject.pull(new mongoose_1.Types.ObjectId(examID));
-        quizSubject.save();
-        quizTeacher.pull(new mongoose_1.Types.ObjectId(examID));
-        quizTeacher.save();
-        return res.status(201).json({
-            message: "subject mid Test read successfully",
-            // data: quiz,
-            status: 201,
+        if (!quiz) {
+            return res.status(404).json({
+                message: "Examination not found",
+                status: 404,
+            });
+        }
+        const cleanupTasks = [];
+        if (mongoose_1.Types.ObjectId.isValid(examID)) {
+            const examObjectId = new mongoose_1.Types.ObjectId(examID);
+            if (subjectID) {
+                cleanupTasks.push(subjectModel_1.default.findByIdAndUpdate(subjectID, {
+                    $pull: { examination: examObjectId, performance: examObjectId },
+                }));
+            }
+            cleanupTasks.push(staffModel_1.default.updateMany({ examination: examObjectId }, { $pull: { examination: examObjectId } }), questionBankModel_1.default.deleteMany({ sourceAssessmentID: examObjectId }));
+        }
+        await Promise.all(cleanupTasks);
+        return res.status(200).json({
+            message: "Examination deleted successfully",
+            data: quiz,
+            status: 200,
         });
     }
     catch (error) {
-        return res.status(404).json({
-            message: "Error creating subject mid Test",
+        return res.status(500).json({
+            message: "Error deleting examination",
             data: error.message,
-            status: 404,
+            status: 500,
         });
     }
 };
@@ -579,25 +609,43 @@ exports.deleteExamination = deleteExamination;
 const updateSubjectExam = async (req, res) => {
     try {
         const { examID } = req.params;
-        const { mark, duration, dept } = req.body;
-        const midTest = await examinationModel_1.default.findByIdAndUpdate(examID);
-        const subject = await examinationModel_1.default.findByIdAndUpdate(examID, {
+        const { mark, duration, dept, instruction, theory, randomize } = req.body;
+        const existingExam = await examinationModel_1.default.findById(examID);
+        if (!existingExam) {
+            return res.status(404).json({
+                message: "Examination not found",
+                status: 404,
+            });
+        }
+        const existingInstruction = existingExam?.quiz?.instruction || {};
+        const updateFields = {
             quiz: {
-                instruction: { duration, mark, dept },
-                question: midTest?.quiz?.question,
-                theory: midTest?.quiz?.theory,
+                ...existingExam.quiz,
+                instruction: {
+                    ...existingInstruction,
+                    ...(duration !== undefined ? { duration } : {}),
+                    ...(mark !== undefined ? { mark } : {}),
+                    ...(dept !== undefined ? { dept } : {}),
+                    ...(instruction !== undefined ? { instruction } : {}),
+                },
+                question: existingExam?.quiz?.question || [],
+                theory: theory !== undefined ? theory : existingExam?.quiz?.theory,
             },
-        }, { new: true });
+        };
+        if (randomize !== undefined) {
+            updateFields.randomize = randomize;
+        }
+        const subject = await examinationModel_1.default.findByIdAndUpdate(examID, { $set: updateFields }, { new: true });
         return res.status(201).json({
-            message: "start subject mid test read successfully",
+            message: "Examination updated successfully",
             data: subject,
             status: 201,
         });
     }
     catch (error) {
-        return res.status(404).json({
-            message: "Error reading subject mid test",
-            status: 404,
+        return res.status(500).json({
+            message: "Error updating subject examination",
+            status: 500,
         });
     }
 };

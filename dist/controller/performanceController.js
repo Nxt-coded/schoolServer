@@ -298,9 +298,12 @@ const createExamPerformance = async (req, res) => {
             });
         }
         const now = Date.now();
-        if (!quizData.startExam ||
-            (quizData.opensAt && now < new Date(quizData.opensAt).getTime()) ||
-            (quizData.closesAt && now > new Date(quizData.closesAt).getTime())) {
+        const SUBMISSION_GRACE_MS = 5 * 60 * 1000; // Allow in-flight auto-submits near deadline
+        const closesAtMs = quizData.closesAt ? new Date(quizData.closesAt).getTime() : null;
+        const opensAtMs = quizData.opensAt ? new Date(quizData.opensAt).getTime() : null;
+        const pastOpenWindow = opensAtMs !== null && now < opensAtMs;
+        const pastGraceClose = closesAtMs !== null && now > closesAtMs + SUBMISSION_GRACE_MS;
+        if (!quizData.startExam || pastOpenWindow || pastGraceClose) {
             return res.status(403).json({
                 message: "This examination is not currently available",
                 status: 403,
@@ -335,12 +338,18 @@ const createExamPerformance = async (req, res) => {
             quizID,
         });
         const attemptNumber = existingAttempts + 1;
-        const questionCount = quizData?.quiz?.question?.length || 1;
-        const performanceRating = Number(((studentScore / questionCount) * 100).toFixed(2));
+        const questionCount = Array.isArray(quizData?.quiz?.question) && quizData.quiz.question.length > 0
+            ? quizData.quiz.question.length
+            : Number(totalQuestions) || 1;
+        const rawScore = Number(studentScore);
+        const boundedScore = Number.isFinite(rawScore)
+            ? Math.max(0, Math.min(questionCount, rawScore))
+            : 0;
+        const performanceRating = Number(((boundedScore / questionCount) * 100).toFixed(2));
         const quizes = await performanceModel_1.default.create({
             remark,
             subjectTitle: quizData?.subjectTitle,
-            studentScore,
+            studentScore: boundedScore,
             studentGrade,
             totalQuestions,
             markPerQuestion,

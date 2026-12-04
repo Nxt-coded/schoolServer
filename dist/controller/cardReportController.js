@@ -484,7 +484,11 @@ const createReportCardEntry = async (req, res) => {
         const { 
         // teacherID,
         studentID, } = req.params;
-        const { subject, test1 = 0, test2 = 0, test3 = 0, test4 = 0, exam = 0, teacherComment, } = req.body;
+        const { subject, test1, test2, test3, test4, exam, teacherComment, } = req.body;
+        const hasNumericInput = (val) => val !== undefined &&
+            val !== null &&
+            val !== "" &&
+            Number.isFinite(Number(val));
         // Validate required fields
         if (!subject) {
             return res.status(400).json({
@@ -492,26 +496,7 @@ const createReportCardEntry = async (req, res) => {
                 status: 400,
             });
         }
-        // Fetch teacher and verify existence
-        const teacher = await studentModel_1.default.findById(studentID);
-        if (!teacher) {
-            return res.status(404).json({
-                message: "Teacher not found",
-                status: 404,
-            });
-        }
-        // Fetch school with current session info
-        const school = await schoolModel_1.default.findById(teacher.schoolIDs).populate({
-            path: "session",
-            options: { sort: { createdAt: -1 } },
-        });
-        if (!school) {
-            return res.status(404).json({
-                message: "School not found",
-                status: 404,
-            });
-        }
-        // Fetch student with report cards
+        // Fetch student first to resolve school and current report cards
         const student = await studentModel_1.default
             .findById(studentID)
             .populate({ path: "reportCard" });
@@ -521,13 +506,39 @@ const createReportCardEntry = async (req, res) => {
                 status: 404,
             });
         }
-        // Fetch subject data
-        const subjectData = await subjectModel_1.default.findOne({ subjectTitle: subject });
+        // Fetch school with current session info
+        const school = await schoolModel_1.default.findById(student.schoolIDs).populate({
+            path: "session",
+            options: { sort: { createdAt: -1 } },
+        });
+        if (!school) {
+            return res.status(404).json({
+                message: "School not found",
+                status: 404,
+            });
+        }
+        // Scope subject lookup to student's class/subjects where possible
+        const subjectScopeFilters = [];
+        if (student.presentClassID) {
+            subjectScopeFilters.push({ subjectClassID: student.presentClassID }, { subjectClassIDs: student.presentClassID }, { classID: student.presentClassID });
+        }
+        const subjectData = (subjectScopeFilters.length > 0
+            ? await subjectModel_1.default.findOne({
+                subjectTitle: subject,
+                $or: subjectScopeFilters,
+            })
+            : null) || (await subjectModel_1.default.findOne({ subjectTitle: subject }));
+        const normalizeClassInfo = (s) => String(s ?? "")
+            .trim()
+            .replace(/\s+/g, " ")
+            .replace(/\n/g, "")
+            .trim();
         // Generate current class info identifier
         const currentClassInfo = `${student.classAssigned} session: ${school.presentSession}(${school.presentTerm})`;
         // Check if report card exists for current session/term
         const existingReportCard = student.reportCard.find((card) => {
-            return card.classInfo === currentClassInfo;
+            return (normalizeClassInfo(card?.classInfo) ===
+                normalizeClassInfo(currentClassInfo));
         });
         // Helper function to calculate grade from marks
         const calculateGrade = (mark) => {
@@ -632,79 +643,101 @@ const createReportCardEntry = async (req, res) => {
             return "Very minimal effort is evident in the work. It's essential to review the material thoroughly.";
         };
         // Calculate scores and grade for the subject
-        const calculateSubjectScore = (t4, ex) => {
-            const test4Score = t4 || 0;
-            const examScore = ex || 0;
-            const totalMark = test4Score + examScore;
+        const calculateSubjectScore = (t1, t2, t3, t4, ex, existingComment) => {
+            const test1Score = Number(t1) || 0;
+            const test2Score = Number(t2) || 0;
+            const test3Score = Number(t3) || 0;
+            const test4Score = Number(t4) || 0;
+            const examScore = Number(ex) || 0;
+            const totalMark = test1Score + test2Score + test3Score + test4Score + examScore;
             // Calculate actual score based on what tests were taken
-            // test4 is worth 40 points, exam is worth 60 points (total 100)
             let maxScore = 0;
+            if (test1Score > 0)
+                maxScore += 10;
+            if (test2Score > 0)
+                maxScore += 10;
+            if (test3Score > 0)
+                maxScore += 10;
             if (test4Score > 0)
                 maxScore += 40;
             if (examScore > 0)
                 maxScore += 60;
-            console.log("test4Score: ", test4Score, teacherComment);
+            const resolvedComment = typeof teacherComment === "string" && teacherComment.trim() !== ""
+                ? teacherComment.trim()
+                : existingComment && existingComment.trim() !== ""
+                    ? existingComment
+                    : generateTeacherComment(totalMark);
             return {
+                test1: test1Score,
+                test2: test2Score,
+                test3: test3Score,
                 test4: test4Score,
                 exam: examScore,
                 mark: totalMark,
                 score: maxScore,
                 points: totalMark,
                 grade: calculateGrade(totalMark),
-                teacherComment: teacherComment || generateTeacherComment(totalMark),
+                teacherComment: resolvedComment,
             };
         };
         if (existingReportCard) {
-            // Report card exists - update or add subject
-            const existingSubject = existingReportCard.result.find((r) => r.subject === subject);
-            let updatedResults;
-            if (existingSubject) {
-                // Update existing subject - merge with existing scores
-                const scores = calculateSubjectScore(test4 || existingSubject.test4, exam || existingSubject.exam);
-                updatedResults = existingReportCard.result.map((r) => {
-                    if (r.subject === subject) {
-                        return {
-                            subject,
-                            test1: 0,
-                            test2: 0,
-                            test3: 0,
-                            ...scores,
-                        };
-                    }
-                    return r;
-                });
+            // Read latest card document to minimize concurrent overwrite window
+            const latestCard = (await cardReportModel_1.default.findById(existingReportCard._id)) ||
+                existingReportCard;
+            const existingSubject = (latestCard.result || []).find((r) => r.subject === subject);
+            const nextTest1 = hasNumericInput(test1)
+                ? Number(test1)
+                : (existingSubject?.test1 ?? 0);
+            const nextTest2 = hasNumericInput(test2)
+                ? Number(test2)
+                : (existingSubject?.test2 ?? 0);
+            const nextTest3 = hasNumericInput(test3)
+                ? Number(test3)
+                : (existingSubject?.test3 ?? 0);
+            const nextTest4 = hasNumericInput(test4)
+                ? Number(test4)
+                : (existingSubject?.test4 ?? 0);
+            const nextExam = hasNumericInput(exam)
+                ? Number(exam)
+                : (existingSubject?.exam ?? 0);
+            const scores = calculateSubjectScore(nextTest1, nextTest2, nextTest3, nextTest4, nextExam, existingSubject?.teacherComment);
+            const nextSubjectRow = {
+                subject,
+                ...scores,
+            };
+            // Atomic subject update/insert prevents concurrent teachers grading different subjects from overwriting each other
+            let updatedReport = await cardReportModel_1.default.findOneAndUpdate({ _id: existingReportCard._id, "result.subject": subject }, { $set: { "result.$": nextSubjectRow } }, { new: true });
+            if (!updatedReport) {
+                updatedReport = await cardReportModel_1.default.findOneAndUpdate({ _id: existingReportCard._id, "result.subject": { $ne: subject } }, { $push: { result: nextSubjectRow } }, { new: true });
             }
-            else {
-                // Add new subject
-                const scores = calculateSubjectScore(test4, exam);
-                updatedResults = [
-                    ...existingReportCard.result,
-                    {
-                        subject,
-                        test1: 0,
-                        test2: 0,
-                        test3: 0,
-                        ...scores,
-                    },
-                ];
+            if (!updatedReport) {
+                updatedReport = await cardReportModel_1.default.findOneAndUpdate({ _id: existingReportCard._id, "result.subject": subject }, { $set: { "result.$": nextSubjectRow } }, { new: true });
             }
-            // Update report card
-            const updatedReport = await cardReportModel_1.default.findByIdAndUpdate(existingReportCard._id, { result: updatedResults }, { new: true });
             // Calculate overall points and grade (filtering out unoffered subjects with 0 marks)
-            const offeredResults = (updatedReport.result || []).filter((r) => {
-                const currentTotal = (r.test1 || 0) + (r.test2 || 0) + (r.test3 || 0) + (r.test4 || 0) + (r.exam || 0) + (r.points || 0);
+            const offeredResults = (updatedReport?.result || []).filter((r) => {
+                const currentTotal = (r.test1 || 0) +
+                    (r.test2 || 0) +
+                    (r.test3 || 0) +
+                    (r.test4 || 0) +
+                    (r.exam || 0) +
+                    (r.points || 0);
                 return currentTotal > 0;
             });
             const totalPoints = offeredResults.reduce((sum, r) => sum + (r.points || 0), 0);
             const avgPoints = parseFloat((totalPoints / (offeredResults.length || 1)).toFixed(2));
             const overallGrade = calculateGrade(avgPoints);
-            // Update with calculated values and comments
-            const finalReport = await cardReportModel_1.default.findByIdAndUpdate(updatedReport._id, {
+            const commentUpdates = {
                 points: avgPoints,
                 grade: overallGrade,
-                adminComment: generateAdminComment(avgPoints),
-                classTeacherComment: generateTeacherComment(avgPoints),
-            }, { new: true });
+            };
+            if (!updatedReport?.adminComment) {
+                commentUpdates.adminComment = generateAdminComment(avgPoints);
+            }
+            if (!updatedReport?.classTeacherComment) {
+                commentUpdates.classTeacherComment = generateTeacherComment(avgPoints);
+            }
+            // Update with calculated values (preserving any custom admin/classTeacher remarks)
+            const finalReport = await cardReportModel_1.default.findByIdAndUpdate(updatedReport._id, commentUpdates, { new: true });
             return res.status(200).json({
                 message: "Report card updated successfully",
                 data: finalReport,
@@ -713,14 +746,11 @@ const createReportCardEntry = async (req, res) => {
         }
         else {
             // Create new report card for this session/term
-            const scores = calculateSubjectScore(test4, exam);
+            const scores = calculateSubjectScore(hasNumericInput(test1) ? Number(test1) : 0, hasNumericInput(test2) ? Number(test2) : 0, hasNumericInput(test3) ? Number(test3) : 0, hasNumericInput(test4) ? Number(test4) : 0, hasNumericInput(exam) ? Number(exam) : 0);
             const newReport = await cardReportModel_1.default.create({
                 result: [
                     {
                         subject,
-                        test1: 0,
-                        test2: 0,
-                        test3: 0,
                         ...scores,
                     },
                 ],
@@ -728,14 +758,17 @@ const createReportCardEntry = async (req, res) => {
                 studentID,
                 points: scores.points,
                 grade: scores.grade || "Nill",
+                adminComment: generateAdminComment(scores.points),
+                classTeacherComment: generateTeacherComment(scores.points),
             });
             // Link report card to student
             student.reportCard.push(new mongoose_1.Types.ObjectId(newReport._id));
             await student.save();
             // Link to subject if exists
             if (subjectData) {
-                subjectData.reportCard.push(new mongoose_1.Types.ObjectId(newReport._id));
-                await subjectData.save();
+                await subjectModel_1.default.findByIdAndUpdate(subjectData._id, {
+                    $addToSet: { reportCard: new mongoose_1.Types.ObjectId(newReport._id) },
+                });
             }
             return res.status(201).json({
                 message: "Report card created successfully",
@@ -1654,16 +1687,17 @@ const updateReportScores = async (req, res) => {
                 const data = getReportSubject.result.find((el) => {
                     return el.subject === subject;
                 });
-                const report = await midReportCardModel_1.default.findByIdAndUpdate(getReportSubject?._id, {
-                    result: [
-                        {
+                const report = await cardReportModel_1.default.findOneAndUpdate({ _id: getReportSubject?._id, "result.subject": subject }, {
+                    $set: {
+                        "result.$": {
+                            ...data,
                             subject: !subject ? data?.subject : subject,
-                            "1st Test": !test1 ? data?.[`1st Test`] : test1,
-                            "2nd Test": !test2 ? data?.[`2nd Test`] : test2,
-                            "3rd Test": !test3 ? data?.[`3rd Test`] : test3,
-                            Exam: !exam ? exam : data?.exam,
+                            test1: test1 ?? data?.test1 ?? 0,
+                            test2: test2 ?? data?.test2 ?? 0,
+                            test3: test3 ?? data?.test3 ?? 0,
+                            exam: exam ?? data?.exam ?? 0,
                         },
-                    ],
+                    },
                 }, { new: true });
                 return res.status(201).json({
                     message: "teacher updated report successfully",

@@ -817,23 +817,25 @@ export const readSubjectMidTest = async (
     });
 
     const matchesCurrentTerm = (m: any) =>
-      !presentTerm || normalize(m?.term || "") === presentTerm;
+      presentTerm ? normalize(m?.term || "") === presentTerm : Boolean(m?.session);
     const matchesCurrentSession = (m: any) =>
-      !presentSession ||
-      !m?.session ||
-      normalize(m?.session || "") === presentSession;
+      presentSession
+        ? !m?.session || normalize(m?.session || "") === presentSession
+        : Boolean(m?.term);
 
-    let currentPeriodMidTests = allMidTests.filter(
-      (m: any) => matchesCurrentTerm(m) && matchesCurrentSession(m)
+    // Only return mid-tests belonging to the active term/session;
+    // prefer exact session matches over legacy term-only uploads when both exist.
+    const exactSessionMidTests = allMidTests.filter(
+      (m: any) =>
+        matchesCurrentTerm(m) &&
+        (!presentSession || normalize(m?.session || "") === presentSession)
     );
-
-    if (currentPeriodMidTests.length === 0 && presentTerm) {
-      currentPeriodMidTests = allMidTests.filter((m: any) => matchesCurrentTerm(m));
-    }
-
-    if (currentPeriodMidTests.length === 0 && allMidTests.length > 0) {
-      currentPeriodMidTests = allMidTests;
-    }
+    const currentPeriodMidTests =
+      exactSessionMidTests.length > 0
+        ? exactSessionMidTests
+        : allMidTests.filter(
+            (m: any) => matchesCurrentTerm(m) && matchesCurrentSession(m)
+          );
 
     const midTest: any =
       currentPeriodMidTests.find((m: any) => m?.startMidTest === true) ||
