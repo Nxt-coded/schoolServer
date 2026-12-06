@@ -17,6 +17,9 @@ interface iStaff {
   status: string;
 
   studentScore: number;
+  questionsAttempted?: number;
+  timeTakenSeconds?: number;
+  totalDurationSeconds?: number;
   performanceRating: number;
   attemptNumber?: number;
   roundID?: string;
@@ -84,6 +87,15 @@ const performanceModel = new Schema<iStaffData>(
     },
 
     studentScore: {
+      type: Number,
+    },
+    questionsAttempted: {
+      type: Number,
+    },
+    timeTakenSeconds: {
+      type: Number,
+    },
+    totalDurationSeconds: {
       type: Number,
     },
 

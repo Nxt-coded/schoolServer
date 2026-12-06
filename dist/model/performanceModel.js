@@ -49,6 +49,15 @@ const performanceModel = new mongoose_1.Schema({
     studentScore: {
         type: Number,
     },
+    questionsAttempted: {
+        type: Number,
+    },
+    timeTakenSeconds: {
+        type: Number,
+    },
+    totalDurationSeconds: {
+        type: Number,
+    },
     performanceRating: {
         type: Number,
     },

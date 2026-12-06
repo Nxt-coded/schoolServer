@@ -7,6 +7,58 @@ import performanceModel from "../model/performanceModel";
 import examinationModel from "../model/examinationModel";
 import midTestModel from "../model/midTestModel";
 
+const parseFiniteNumber = (val: unknown): number | undefined => {
+  if (val === undefined || val === null || val === "") return undefined;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : undefined;
+};
+
+const normalizeSubmissionMetrics = (
+  body: any,
+  quizData: any,
+  maxQuestionCount: number
+) => {
+  const rawAttempted = parseFiniteNumber(body?.questionsAttempted);
+  const questionsAttempted =
+    rawAttempted !== undefined
+      ? Math.max(
+          0,
+          maxQuestionCount > 0
+            ? Math.min(maxQuestionCount, Math.round(rawAttempted))
+            : Math.round(rawAttempted)
+        )
+      : undefined;
+
+  const durationHours = parseFloat(String(quizData?.quiz?.instruction?.duration || ""));
+  const instructionDurationSeconds =
+    Number.isFinite(durationHours) && durationHours > 0
+      ? Math.round(durationHours * 3600)
+      : undefined;
+
+  const rawTotalDuration = parseFiniteNumber(body?.totalDurationSeconds);
+  const totalDurationSeconds =
+    rawTotalDuration !== undefined && rawTotalDuration > 0
+      ? Math.round(rawTotalDuration)
+      : instructionDurationSeconds;
+
+  const rawTimeTaken = parseFiniteNumber(body?.timeTakenSeconds);
+  const timeTakenSeconds =
+    rawTimeTaken !== undefined
+      ? Math.max(
+          0,
+          totalDurationSeconds
+            ? Math.min(totalDurationSeconds, Math.round(rawTimeTaken))
+            : Math.round(rawTimeTaken)
+        )
+      : undefined;
+
+  return {
+    ...(questionsAttempted !== undefined ? { questionsAttempted } : {}),
+    ...(timeTakenSeconds !== undefined ? { timeTakenSeconds } : {}),
+    ...(totalDurationSeconds !== undefined ? { totalDurationSeconds } : {}),
+  };
+};
+
 export const createQuizPerformance = async (
   req: Request,
   res: Response
@@ -69,6 +121,8 @@ export const createQuizPerformance = async (
     const attemptNumber = existingAttempts + 1;
 
     // create performance document
+    const quizQuestionMax = questionCount || Number(totalQuestions) || 0;
+    const quizMetrics = normalizeSubmissionMetrics(req.body, quizData, quizQuestionMax);
     const performanceDoc: any = await performanceModel.create({
       remark,
       subjectTitle: quizData?.subjectTitle,
@@ -76,6 +130,7 @@ export const createQuizPerformance = async (
       studentGrade,
       totalQuestions,
       markPerQuestion,
+      ...quizMetrics,
       quizDone: true,
       status,
       performanceRating: perfRating,
@@ -431,6 +486,7 @@ export const createExamPerformance = async (
       ((boundedScore / questionCount) * 100).toFixed(2)
     );
 
+    const examMetrics = normalizeSubmissionMetrics(req.body, quizData, questionCount);
     const quizes = await performanceModel.create({
       remark,
       subjectTitle: quizData?.subjectTitle,
@@ -438,6 +494,7 @@ export const createExamPerformance = async (
       studentGrade,
       totalQuestions,
       markPerQuestion,
+      ...examMetrics,
       quizDone: true,
       status,
       performanceRating,
@@ -701,6 +758,11 @@ export const createMidTestPerformance = async (
     const questionCount = quizData?.quiz?.question?.length || 1;
     const performanceRating = Number(((studentScore / questionCount) * 100).toFixed(2));
 
+    const midTestMetrics = normalizeSubmissionMetrics(
+      req.body,
+      quizData,
+      questionCount || Number(totalQuestions) || 0
+    );
     const quizes = await performanceModel.create({
       remark,
       subjectTitle: quizData?.subjectTitle,
@@ -708,6 +770,7 @@ export const createMidTestPerformance = async (
       studentGrade,
       totalQuestions,
       markPerQuestion,
+      ...midTestMetrics,
       quizDone: true,
       status,
       performanceRating,
