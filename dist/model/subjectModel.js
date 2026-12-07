@@ -52,15 +52,19 @@ const subjectModel = new mongoose_1.Schema({
     ],
     subjectClassIDs: {
         type: String,
+        index: true,
     },
     subjectClassID: {
         type: String,
+        index: true,
     },
     teacherID: {
         type: String,
+        index: true,
     },
     classID: {
         type: String,
+        index: true,
     },
     schoolName: {
         type: String,

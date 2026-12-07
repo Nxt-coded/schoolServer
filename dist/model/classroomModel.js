@@ -45,12 +45,14 @@ const classesModel = new mongoose_1.Schema({
     },
     schoolIDs: {
         type: String,
+        index: true,
     },
     presentTerm: {
         type: String,
     },
     className: {
         type: String,
+        index: true,
     },
     teacherID: {
         type: String,
@@ -66,6 +68,7 @@ const classesModel = new mongoose_1.Schema({
         {
             type: mongoose_1.Types.ObjectId,
             ref: "subjects",
+            index: true,
         },
     ],
     classAttendence: [

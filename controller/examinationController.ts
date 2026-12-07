@@ -467,6 +467,7 @@ export const readSubjectExamination = async (
 
     const subject = await subjectModel.findById(subjectID).populate({
       path: "examination",
+      select: "-performance",
       options: {
         sort: {
           createdAt: -1,
@@ -482,16 +483,25 @@ export const readSubjectExamination = async (
       subject?.subjectClassID || subject?.subjectClassIDs || subject?.classID;
 
     if (effectiveClassID) {
-      classroom = await classroomModel.findById(effectiveClassID);
+      classroom = await classroomModel
+        .findById(effectiveClassID)
+        .select("presentTerm school schoolIDs teacherID schoolName")
+        .lean();
     }
     if (!classroom && subject?.designated) {
-      classroom = await classroomModel.findOne({
-        className: subject.designated,
-        ...(subject.school ? { school: subject.school } : {}),
-      });
+      classroom = await classroomModel
+        .findOne({
+          className: subject.designated,
+          ...(subject.school ? { school: subject.school } : {}),
+        })
+        .select("presentTerm school schoolIDs teacherID schoolName")
+        .lean();
     }
     if (!classroom) {
-      classroom = await classroomModel.findOne({ classSubjects: subjectID });
+      classroom = await classroomModel
+        .findOne({ classSubjects: subjectID })
+        .select("presentTerm school schoolIDs teacherID schoolName")
+        .lean();
     }
 
     if (classroom) {
@@ -506,33 +516,54 @@ export const readSubjectExamination = async (
       (subject as any)?.schoolIDs;
 
     if (schoolId) {
-      school = await schoolModel.findById(schoolId);
+      school = await schoolModel
+        .findById(schoolId)
+        .select("presentSession presentTerm")
+        .lean();
     }
     if (!school && classroom?.teacherID) {
-      const teacher = await staffModel.findById(classroom.teacherID);
+      const teacher = await staffModel
+        .findById(classroom.teacherID)
+        .select("schoolIDs school")
+        .lean();
       if (teacher?.schoolIDs || teacher?.school) {
-        school = await schoolModel.findById(teacher.schoolIDs || teacher.school);
+        school = await schoolModel
+          .findById(teacher.schoolIDs || teacher.school)
+          .select("presentSession presentTerm")
+          .lean();
       }
     }
     if (!school && subject?.teacherID) {
-      const teacher = await staffModel.findById(subject.teacherID);
+      const teacher = await staffModel
+        .findById(subject.teacherID)
+        .select("schoolIDs school")
+        .lean();
       if (teacher?.schoolIDs || teacher?.school) {
-        school = await schoolModel.findById(teacher.schoolIDs || teacher.school);
+        school = await schoolModel
+          .findById(teacher.schoolIDs || teacher.school)
+          .select("presentSession presentTerm")
+          .lean();
       }
     }
     if (!school && (subject?.schoolName || classroom?.schoolName)) {
-      school = await schoolModel.findOne({
-        schoolName: subject?.schoolName || classroom?.schoolName,
-      });
+      school = await schoolModel
+        .findOne({
+          schoolName: subject?.schoolName || classroom?.schoolName,
+        })
+        .select("presentSession presentTerm")
+        .lean();
     }
     if (!school && classroom?._id) {
-      school = await schoolModel.findOne({
-        $or: [
-          { classRooms: classroom._id },
-          { classRM: classroom._id },
-          { classes: classroom._id },
-        ],
-      });
+      school = await schoolModel
+        .findOne({
+          $or: [
+            { classRooms: classroom._id },
+            { classRM: classroom._id },
+            { classes: classroom._id },
+          ],
+        })
+        .select("presentSession presentTerm")
+        .lean();
     }
 
     if (school) {

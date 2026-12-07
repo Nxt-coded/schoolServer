@@ -83,15 +83,19 @@ const subjectModel = new Schema<iSubjectData>(
     ],
     subjectClassIDs: {
       type: String,
+      index: true,
     },
     subjectClassID: {
       type: String,
+      index: true,
     },
     teacherID: {
       type: String,
+      index: true,
     },
     classID: {
       type: String,
+      index: true,
     },
     schoolName: {
       type: String,

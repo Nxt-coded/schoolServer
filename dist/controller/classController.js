@@ -362,9 +362,20 @@ const relinkOrphanedSubjectsForClassroom = async (school, classroom, deletedClas
     return relinkedIdStrings;
 };
 exports.relinkOrphanedSubjectsForClassroom = relinkOrphanedSubjectsForClassroom;
+const ASSESSMENT_SUMMARY_SELECT = "_id term session status startExam startMidTest opensAt closesAt currentRound randomize subjectID subjectTitle quiz.instruction createdAt";
 const mergeLinkedSubjectsForClassroom = async (classID, schoolClasses) => {
+    const subjectsByID = new Map();
+    for (const subject of schoolClasses.classSubjects || []) {
+        if (subject?._id) {
+            subjectsByID.set(subject._id.toString(), subject);
+        }
+    }
+    const alreadyLoadedIds = [...subjectsByID.keys()];
     const linkedSubjects = await subjectModel_1.default
         .find({
+        ...(alreadyLoadedIds.length > 0
+            ? { _id: { $nin: alreadyLoadedIds } }
+            : {}),
         $or: [
             { subjectClassID: classID },
             { subjectClassIDs: classID },
@@ -373,14 +384,10 @@ const mergeLinkedSubjectsForClassroom = async (classID, schoolClasses) => {
             { "classDetails._id": classID },
         ],
     })
-        .populate("examination")
-        .populate("midTest")
+        .populate({ path: "examination", select: ASSESSMENT_SUMMARY_SELECT })
+        .populate({ path: "midTest", select: ASSESSMENT_SUMMARY_SELECT })
         .sort({ createdAt: -1 });
-    const subjectsByID = new Map();
-    for (const subject of [
-        ...(schoolClasses.classSubjects || []),
-        ...linkedSubjects,
-    ]) {
+    for (const subject of linkedSubjects) {
         if (subject?._id) {
             subjectsByID.set(subject._id.toString(), subject);
         }
@@ -399,10 +406,14 @@ const mergeLinkedSubjectsForClassroom = async (classID, schoolClasses) => {
         })
             .select("subjects");
         if (ownerSchool?.subjects?.length) {
-            const designationCandidates = await subjectModel_1.default
-                .find({ _id: { $in: ownerSchool.subjects } })
-                .populate("examination")
-                .populate("midTest");
+            const remainingSchoolSubjectIds = ownerSchool.subjects.filter((id) => id && !subjectsByID.has(String(id)));
+            // Query lightweight metadata first so we never populate exams across the whole school
+            const designationCandidates = remainingSchoolSubjectIds.length > 0
+                ? await subjectModel_1.default
+                    .find({ _id: { $in: remainingSchoolSubjectIds } })
+                    .select("_id subjectTitle designated subjectClassID subjectClassIDs classID class classDetails")
+                    .lean()
+                : [];
             const matchingByName = designationCandidates.filter((subject) => (0, exports.normalizeClassLabel)(subject?.designated) === targetName &&
                 subject?._id &&
                 !subjectsByID.has(subject._id.toString()));
@@ -416,19 +427,32 @@ const mergeLinkedSubjectsForClassroom = async (classID, schoolClasses) => {
                     ? await classroomModel_1.default
                         .find({ _id: { $in: referencedClassIds } })
                         .select("_id")
+                        .lean()
                     : [];
                 const existingClassSet = new Set(existingClasses.map((c) => String(c._id)));
                 const existingTitleSet = new Set([...subjectsByID.values()]
                     .map((s) => (0, exports.normalizeClassLabel)(s?.subjectTitle))
                     .filter(Boolean));
+                const qualifyingIds = [];
                 for (const subject of matchingByName) {
                     const refId = (0, exports.getClassRefId)(subject);
                     const titleKey = (0, exports.normalizeClassLabel)(subject?.subjectTitle);
                     if ((!refId || !existingClassSet.has(refId)) &&
                         (!titleKey || !existingTitleSet.has(titleKey))) {
-                        subjectsByID.set(subject._id.toString(), subject);
+                        qualifyingIds.push(subject._id);
                         if (titleKey)
                             existingTitleSet.add(titleKey);
+                    }
+                }
+                if (qualifyingIds.length > 0) {
+                    const hydratedOrphans = await subjectModel_1.default
+                        .find({ _id: { $in: qualifyingIds } })
+                        .populate({ path: "examination", select: ASSESSMENT_SUMMARY_SELECT })
+                        .populate({ path: "midTest", select: ASSESSMENT_SUMMARY_SELECT });
+                    for (const subject of hydratedOrphans) {
+                        if (subject?._id) {
+                            subjectsByID.set(subject._id.toString(), subject);
+                        }
                     }
                 }
             }
@@ -450,9 +474,11 @@ const viewClassesBySubject = async (req, res) => {
             populate: [
                 {
                     path: "examination",
+                    select: ASSESSMENT_SUMMARY_SELECT,
                 },
                 {
                     path: "midTest",
+                    select: ASSESSMENT_SUMMARY_SELECT,
                 },
             ],
         });
@@ -598,9 +624,11 @@ const viewClassRM = async (req, res) => {
             populate: [
                 {
                     path: "examination",
+                    select: ASSESSMENT_SUMMARY_SELECT,
                 },
                 {
                     path: "midTest",
+                    select: ASSESSMENT_SUMMARY_SELECT,
                 },
             ],
         });

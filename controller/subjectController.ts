@@ -597,14 +597,18 @@ export const viewSchoolSubjects = async (
   try {
     const { schoolID } = req.params;
 
-    const school = await schoolModel.findById(schoolID).populate({
-      path: "subjects",
-      options: {
-        sort: {
-          createdAt: -1,
+    const school = await schoolModel
+      .findById(schoolID)
+      .select("_id schoolName status presentTerm presentSession classRooms subjects")
+      .populate({
+        path: "subjects",
+        select: "-performance -recordData -assignmentResolve",
+        options: {
+          sort: {
+            createdAt: -1,
+          },
         },
-      },
-    });
+      });
 
     if (!school) {
       return res.status(404).json({
@@ -620,21 +624,25 @@ export const viewSchoolSubjects = async (
       .find({
         $or: [{ schoolIDs: schoolID }, { _id: { $in: schoolClassroomIDs } }],
       })
-      .select("_id className classSubjects");
+      .select("_id className classSubjects")
+      .lean();
     const classroomIDs = classrooms.map(getReferenceID).filter(Boolean);
     const classroomSubjectIDs = classrooms
       .flatMap((classroom) =>
         (classroom.classSubjects || []).map(getReferenceID),
       )
       .filter(Boolean);
-    const classroomSubjects = await subjectModel.find({
-      $or: [
-        { _id: { $in: classroomSubjectIDs } },
-        { subjectClassID: { $in: classroomIDs } },
-        { subjectClassIDs: { $in: classroomIDs } },
-        { classID: { $in: classroomIDs } },
-      ],
-    });
+    const classroomSubjects = await subjectModel
+      .find({
+        $or: [
+          { _id: { $in: classroomSubjectIDs } },
+          { subjectClassID: { $in: classroomIDs } },
+          { subjectClassIDs: { $in: classroomIDs } },
+          { classID: { $in: classroomIDs } },
+        ],
+      })
+      .select("-performance -recordData -assignmentResolve")
+      .lean();
     const classroomNames = new Map(
       classrooms.map((classroom) => [
         getReferenceID(classroom),

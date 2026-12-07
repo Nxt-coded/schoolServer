@@ -89,6 +89,7 @@ const classesModel = new Schema<iClassData>(
 
     schoolIDs: {
       type: String,
+      index: true,
     },
 
     presentTerm: {
@@ -97,6 +98,7 @@ const classesModel = new Schema<iClassData>(
 
     className: {
       type: String,
+      index: true,
     },
 
     teacherID: {
@@ -115,6 +117,7 @@ const classesModel = new Schema<iClassData>(
       {
         type: Types.ObjectId,
         ref: "subjects",
+        index: true,
       },
     ],
 

@@ -7,6 +7,7 @@ const performanceModel = new mongoose_1.Schema({
     },
     quizID: {
         type: String,
+        index: true,
     },
     remark: {
         type: String,
@@ -27,6 +28,7 @@ const performanceModel = new mongoose_1.Schema({
     },
     subjectID: {
         type: String,
+        index: true,
     },
     studentName: {
         type: String,
@@ -72,6 +74,7 @@ const performanceModel = new mongoose_1.Schema({
     student: {
         type: mongoose_1.Types.ObjectId,
         ref: "students",
+        index: true,
     },
     examination: {
         type: mongoose_1.Types.ObjectId,

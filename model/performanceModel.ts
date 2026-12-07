@@ -41,6 +41,7 @@ const performanceModel = new Schema<iStaffData>(
     },
     quizID: {
       type: String,
+      index: true,
     },
     remark: {
       type: String,
@@ -63,6 +64,7 @@ const performanceModel = new Schema<iStaffData>(
     },
     subjectID: {
       type: String,
+      index: true,
     },
 
     studentName: {
@@ -114,6 +116,7 @@ const performanceModel = new Schema<iStaffData>(
     student: {
       type: Types.ObjectId,
       ref: "students",
+      index: true,
     },
     examination: {
       type: Types.ObjectId,

@@ -679,6 +679,7 @@ const readSubjectMidTest = async (req, res) => {
         const { subjectID } = req.params;
         const subject = await subjectModel_1.default.findById(subjectID).populate({
             path: "midTest",
+            select: "-performance",
             options: {
                 sort: {
                     createdAt: -1,
@@ -691,16 +692,25 @@ const readSubjectMidTest = async (req, res) => {
         let classroom;
         const effectiveClassID = subject?.subjectClassID || subject?.subjectClassIDs || subject?.classID;
         if (effectiveClassID) {
-            classroom = await classroomModel_1.default.findById(effectiveClassID);
+            classroom = await classroomModel_1.default
+                .findById(effectiveClassID)
+                .select("presentTerm school schoolIDs teacherID schoolName")
+                .lean();
         }
         if (!classroom && subject?.designated) {
-            classroom = await classroomModel_1.default.findOne({
+            classroom = await classroomModel_1.default
+                .findOne({
                 className: subject.designated,
                 ...(subject.school ? { school: subject.school } : {}),
-            });
+            })
+                .select("presentTerm school schoolIDs teacherID schoolName")
+                .lean();
         }
         if (!classroom) {
-            classroom = await classroomModel_1.default.findOne({ classSubjects: subjectID });
+            classroom = await classroomModel_1.default
+                .findOne({ classSubjects: subjectID })
+                .select("presentTerm school schoolIDs teacherID schoolName")
+                .lean();
         }
         if (classroom) {
             presentTerm = normalize(classroom?.presentTerm || "");
@@ -711,33 +721,54 @@ const readSubjectMidTest = async (req, res) => {
             subject?.school ||
             subject?.schoolIDs;
         if (schoolId) {
-            school = await schoolModel_1.default.findById(schoolId);
+            school = await schoolModel_1.default
+                .findById(schoolId)
+                .select("presentSession presentTerm")
+                .lean();
         }
         if (!school && classroom?.teacherID) {
-            const teacher = await staffModel_1.default.findById(classroom.teacherID);
+            const teacher = await staffModel_1.default
+                .findById(classroom.teacherID)
+                .select("schoolIDs school")
+                .lean();
             if (teacher?.schoolIDs || teacher?.school) {
-                school = await schoolModel_1.default.findById(teacher.schoolIDs || teacher.school);
+                school = await schoolModel_1.default
+                    .findById(teacher.schoolIDs || teacher.school)
+                    .select("presentSession presentTerm")
+                    .lean();
             }
         }
         if (!school && subject?.teacherID) {
-            const teacher = await staffModel_1.default.findById(subject.teacherID);
+            const teacher = await staffModel_1.default
+                .findById(subject.teacherID)
+                .select("schoolIDs school")
+                .lean();
             if (teacher?.schoolIDs || teacher?.school) {
-                school = await schoolModel_1.default.findById(teacher.schoolIDs || teacher.school);
+                school = await schoolModel_1.default
+                    .findById(teacher.schoolIDs || teacher.school)
+                    .select("presentSession presentTerm")
+                    .lean();
             }
         }
         if (!school && (subject?.schoolName || classroom?.schoolName)) {
-            school = await schoolModel_1.default.findOne({
+            school = await schoolModel_1.default
+                .findOne({
                 schoolName: subject?.schoolName || classroom?.schoolName,
-            });
+            })
+                .select("presentSession presentTerm")
+                .lean();
         }
         if (!school && classroom?._id) {
-            school = await schoolModel_1.default.findOne({
+            school = await schoolModel_1.default
+                .findOne({
                 $or: [
                     { classRooms: classroom._id },
                     { classRM: classroom._id },
                     { classes: classroom._id },
                 ],
-            });
+            })
+                .select("presentSession presentTerm")
+                .lean();
         }
         if (school) {
             if (!presentSession) {
