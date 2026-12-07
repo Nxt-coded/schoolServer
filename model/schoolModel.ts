@@ -81,6 +81,8 @@ interface iSchool {
   outGoneStudents: Array<{}>;
   sendSMS: boolean;
   allowClassTeacherGrading: boolean;
+  strictMode: boolean;
+  strictModeCode: string;
 }
 
 interface iSchoolData extends iSchool, Document {}
@@ -245,6 +247,14 @@ const schoolModel = new Schema<iSchoolData>(
     allowClassTeacherGrading: {
       type: Boolean,
       default: true,
+    },
+    strictMode: {
+      type: Boolean,
+      default: false,
+    },
+    strictModeCode: {
+      type: String,
+      default: "",
     },
 
     schoolTags: [

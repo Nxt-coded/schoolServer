@@ -1254,31 +1254,47 @@ export const RemoveSchoolPaymentOptions = async (req: any, res: Response) => {
 export const updateAdminCode = async (req: any, res: Response) => {
   try {
     const { schoolID } = req.params;
-    const { adminCode } = req.body;
+    const { adminCode, currentAdminCode } = req.body;
 
     const school: any = await schoolModel.findById(schoolID);
-    // const adminCode = crypto.randomBytes(6).toString("hex");
-
-    if (school.schoolName) {
-      const updatedSchoolAdminCode = await schoolModel.findByIdAndUpdate(
-        schoolID,
-        {
-          adminCode,
-        },
-        { new: true }
-      );
-
-      return res.status(200).json({
-        message: "school admin code has been updated successfully",
-        data: updatedSchoolAdminCode,
-      });
-    } else {
+    if (!school) {
       return res.status(404).json({
-        message: "Something went wrong",
+        message: "School not found",
+        status: 404,
       });
     }
+
+    if (currentAdminCode !== undefined) {
+      const providedCurrent = String(currentAdminCode || "").trim();
+      if (providedCurrent !== String(school.adminCode || "").trim()) {
+        return res.status(403).json({
+          message: "Current Admin secret code is incorrect",
+          status: 403,
+        });
+      }
+    }
+
+    const nextCode = typeof adminCode === "string" ? adminCode.trim() : "";
+    if (nextCode.length < 4) {
+      return res.status(400).json({
+        message: "Secret code must be at least 4 characters long",
+        status: 400,
+      });
+    }
+
+    const updatedSchoolAdminCode = await schoolModel.findByIdAndUpdate(
+      schoolID,
+      { adminCode: nextCode },
+      { new: true }
+    );
+
+    return res.status(200).json({
+      message: "School admin secret code updated successfully",
+      data: updatedSchoolAdminCode,
+      status: 200,
+    });
   } catch (error) {
-    return res.status(404).json({
+    return res.status(500).json({
       message: "Error updating admin code details",
     });
   }
@@ -1681,6 +1697,45 @@ export const updateClassTeacherGrading = async (
     return res.status(404).json({
       message: "Error updating school Class Teacher Grading status",
       data: error.message,
+    });
+  }
+};
+
+export const updateStrictMode = async (
+  req: Request,
+  res: Response
+): Promise<Response> => {
+  try {
+    const { schoolID } = req.params;
+    const enabled = Boolean(req.body?.strictMode);
+    const strictModeCode = enabled
+      ? String(crypto.randomInt(1000, 10000))
+      : "";
+
+    const school = await schoolModel.findByIdAndUpdate(
+      schoolID,
+      { strictMode: enabled, strictModeCode },
+      { new: true }
+    );
+
+    if (!school) {
+      return res.status(404).json({
+        message: "School not found",
+        status: 404,
+      });
+    }
+
+    return res.status(201).json({
+      message: enabled
+        ? "Strict mode enabled and 4-digit special code generated"
+        : "Strict mode disabled",
+      data: school,
+      status: 201,
+    });
+  } catch (error: any) {
+    return res.status(500).json({
+      message: "Error updating school Strict Mode status",
+      data: error?.message,
     });
   }
 };

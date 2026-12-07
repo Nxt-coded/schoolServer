@@ -22,6 +22,7 @@ import {
 import {
   resolveSubjectPeriodContext,
   selectCurrentPeriodAssessment,
+  toggleExamVisibilityWithStrictMode,
 } from "../utils/subjectPeriodContext";
 
 // ──────────────────────────────────────────────────────────────
@@ -2340,21 +2341,16 @@ export const startSubjectExamination = async (
 ): Promise<Response> => {
   try {
     const { examID } = req.params;
-    const { started } = req.body;
+    const { started, strictModeCode } = req.body;
 
-    const subject = await quizModel.findByIdAndUpdate(
+    const result = await toggleExamVisibilityWithStrictMode({
       examID,
-      {
-        startExam: started,
-      },
-      { new: true }
-    );
-
-    return res.status(201).json({
-      message: "start subject exam read successfully",
-      data: subject,
-      status: 201,
+      started,
+      strictModeCode,
+      model: quizModel,
     });
+
+    return res.status(result.status).json(result.body);
   } catch (error) {
     return res.status(404).json({
       message: "Error reading subject exam",

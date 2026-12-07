@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.updateClassTeacherGrading = exports.updateSchoolSMS = exports.createSchoolTimetableRecord = exports.changeSchoolTag = exports.approveRegistration = exports.getSchoolRegistered = exports.updateRegisterationStatus = exports.updateSchoolName = exports.changeSchoolEnrollmentID = exports.updateAdminCode = exports.RemoveSchoolPaymentOptions = exports.updateSchoolPaymentOptions = exports.updateSchoolTeamData = exports.updateSchoolAccountDetail = exports.updateSchoolStartPossition = exports.updateSchoolSignature = exports.updateSchoolStamp = exports.updateSchoolAvatar = exports.changeSchoolPersonalName = exports.changeSchoolPhoneNumber = exports.changeSchoolAddress = exports.changeSchoolName = exports.importSchoolData = exports.exportSchoolDataFile = exports.exportSchoolData = exports.deleteSchool = exports.viewAllSchools = exports.readSchoolCookie = exports.logoutSchool = exports.viewSchoolStatusByName = exports.viewSchoolStatus = exports.verifySchool = exports.createSchool = exports.loginSchool = exports.viewSchoolTopStudent = void 0;
+exports.updateStrictMode = exports.updateClassTeacherGrading = exports.updateSchoolSMS = exports.createSchoolTimetableRecord = exports.changeSchoolTag = exports.approveRegistration = exports.getSchoolRegistered = exports.updateRegisterationStatus = exports.updateSchoolName = exports.changeSchoolEnrollmentID = exports.updateAdminCode = exports.RemoveSchoolPaymentOptions = exports.updateSchoolPaymentOptions = exports.updateSchoolTeamData = exports.updateSchoolAccountDetail = exports.updateSchoolStartPossition = exports.updateSchoolSignature = exports.updateSchoolStamp = exports.updateSchoolAvatar = exports.changeSchoolPersonalName = exports.changeSchoolPhoneNumber = exports.changeSchoolAddress = exports.changeSchoolName = exports.importSchoolData = exports.exportSchoolDataFile = exports.exportSchoolData = exports.deleteSchool = exports.viewAllSchools = exports.readSchoolCookie = exports.logoutSchool = exports.viewSchoolStatusByName = exports.viewSchoolStatus = exports.verifySchool = exports.createSchool = exports.loginSchool = exports.viewSchoolTopStudent = void 0;
 const schoolModel_1 = __importDefault(require("../model/schoolModel"));
 const crypto_1 = __importDefault(require("crypto"));
 const email_1 = require("../utils/email");
@@ -1057,26 +1057,39 @@ exports.RemoveSchoolPaymentOptions = RemoveSchoolPaymentOptions;
 const updateAdminCode = async (req, res) => {
     try {
         const { schoolID } = req.params;
-        const { adminCode } = req.body;
+        const { adminCode, currentAdminCode } = req.body;
         const school = await schoolModel_1.default.findById(schoolID);
-        // const adminCode = crypto.randomBytes(6).toString("hex");
-        if (school.schoolName) {
-            const updatedSchoolAdminCode = await schoolModel_1.default.findByIdAndUpdate(schoolID, {
-                adminCode,
-            }, { new: true });
-            return res.status(200).json({
-                message: "school admin code has been updated successfully",
-                data: updatedSchoolAdminCode,
-            });
-        }
-        else {
+        if (!school) {
             return res.status(404).json({
-                message: "Something went wrong",
+                message: "School not found",
+                status: 404,
             });
         }
+        if (currentAdminCode !== undefined) {
+            const providedCurrent = String(currentAdminCode || "").trim();
+            if (providedCurrent !== String(school.adminCode || "").trim()) {
+                return res.status(403).json({
+                    message: "Current Admin secret code is incorrect",
+                    status: 403,
+                });
+            }
+        }
+        const nextCode = typeof adminCode === "string" ? adminCode.trim() : "";
+        if (nextCode.length < 4) {
+            return res.status(400).json({
+                message: "Secret code must be at least 4 characters long",
+                status: 400,
+            });
+        }
+        const updatedSchoolAdminCode = await schoolModel_1.default.findByIdAndUpdate(schoolID, { adminCode: nextCode }, { new: true });
+        return res.status(200).json({
+            message: "School admin secret code updated successfully",
+            data: updatedSchoolAdminCode,
+            status: 200,
+        });
     }
     catch (error) {
-        return res.status(404).json({
+        return res.status(500).json({
             message: "Error updating admin code details",
         });
     }
@@ -1393,3 +1406,33 @@ const updateClassTeacherGrading = async (req, res) => {
     }
 };
 exports.updateClassTeacherGrading = updateClassTeacherGrading;
+const updateStrictMode = async (req, res) => {
+    try {
+        const { schoolID } = req.params;
+        const enabled = Boolean(req.body?.strictMode);
+        const strictModeCode = enabled
+            ? String(crypto_1.default.randomInt(1000, 10000))
+            : "";
+        const school = await schoolModel_1.default.findByIdAndUpdate(schoolID, { strictMode: enabled, strictModeCode }, { new: true });
+        if (!school) {
+            return res.status(404).json({
+                message: "School not found",
+                status: 404,
+            });
+        }
+        return res.status(201).json({
+            message: enabled
+                ? "Strict mode enabled and 4-digit special code generated"
+                : "Strict mode disabled",
+            data: school,
+            status: 201,
+        });
+    }
+    catch (error) {
+        return res.status(500).json({
+            message: "Error updating school Strict Mode status",
+            data: error?.message,
+        });
+    }
+};
+exports.updateStrictMode = updateStrictMode;

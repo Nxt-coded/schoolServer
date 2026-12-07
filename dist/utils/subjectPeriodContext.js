@@ -3,12 +3,13 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.selectCurrentPeriodAssessment = exports.resolveSubjectPeriodContext = exports.normalizePeriodValue = void 0;
+exports.toggleExamVisibilityWithStrictMode = exports.selectCurrentPeriodAssessment = exports.resolveSubjectPeriodContext = exports.normalizePeriodValue = void 0;
 const classroomModel_1 = __importDefault(require("../model/classroomModel"));
 const schoolModel_1 = __importDefault(require("../model/schoolModel"));
 const staffModel_1 = __importDefault(require("../model/staffModel"));
+const subjectModel_1 = __importDefault(require("../model/subjectModel"));
 const CLASS_SELECT = "presentTerm school schoolIDs teacherID schoolName className";
-const SCHOOL_SELECT = "presentSession presentTerm schoolName classRooms classRM classes";
+const SCHOOL_SELECT = "presentSession presentTerm schoolName classRooms classRM classes strictMode strictModeCode";
 const normalizePeriodValue = (val) => (val || "")
     .trim()
     .toLowerCase()
@@ -188,3 +189,63 @@ const selectCurrentPeriodAssessment = (items, status, presentTerm, presentSessio
     return currentPeriodMatches[0];
 };
 exports.selectCurrentPeriodAssessment = selectCurrentPeriodAssessment;
+/**
+ * Verifies the school's Strict Mode 4-digit special code (when Strict Mode is active)
+ * before toggling whether an examination is visible (`startExam`) to students.
+ */
+const toggleExamVisibilityWithStrictMode = async ({ examID, started, strictModeCode, model, }) => {
+    const existingExam = await model.findById(examID);
+    if (!existingExam) {
+        return {
+            status: 404,
+            body: {
+                message: "Examination not found",
+                status: 404,
+            },
+        };
+    }
+    const subjectRef = getRefId(existingExam?.subject) || getRefId(existingExam?.subjectID);
+    let subject = subjectRef
+        ? await subjectModel_1.default.findById(subjectRef).lean()
+        : null;
+    if (!subject) {
+        subject = await subjectModel_1.default
+            .findOne({ examination: existingExam._id })
+            .lean();
+    }
+    const { school } = await (0, exports.resolveSubjectPeriodContext)(subject, subject?._id ? String(subject._id) : subjectRef || undefined);
+    if (school?.strictMode) {
+        const providedCode = String(strictModeCode ?? "").trim();
+        const expectedCode = String(school?.strictModeCode ?? "").trim();
+        if (!providedCode) {
+            return {
+                status: 403,
+                body: {
+                    message: "Strict Mode is enabled. Please enter the 4-digit admin special code to change examination visibility.",
+                    requiresStrictCode: true,
+                    status: 403,
+                },
+            };
+        }
+        if (!expectedCode || providedCode !== expectedCode) {
+            return {
+                status: 403,
+                body: {
+                    message: "Invalid 4-digit admin special code.",
+                    requiresStrictCode: true,
+                    status: 403,
+                },
+            };
+        }
+    }
+    const updated = await model.findByIdAndUpdate(examID, { startExam: started }, { new: true });
+    return {
+        status: 201,
+        body: {
+            message: "start subject exam read successfully",
+            data: updated,
+            status: 201,
+        },
+    };
+};
+exports.toggleExamVisibilityWithStrictMode = toggleExamVisibilityWithStrictMode;

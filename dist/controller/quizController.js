@@ -2049,15 +2049,14 @@ exports.readSubjectExamination = readSubjectExamination;
 const startSubjectExamination = async (req, res) => {
     try {
         const { examID } = req.params;
-        const { started } = req.body;
-        const subject = await quizModel_1.default.findByIdAndUpdate(examID, {
-            startExam: started,
-        }, { new: true });
-        return res.status(201).json({
-            message: "start subject exam read successfully",
-            data: subject,
-            status: 201,
+        const { started, strictModeCode } = req.body;
+        const result = await (0, subjectPeriodContext_1.toggleExamVisibilityWithStrictMode)({
+            examID,
+            started,
+            strictModeCode,
+            model: quizModel_1.default,
         });
+        return res.status(result.status).json(result.body);
     }
     catch (error) {
         return res.status(404).json({

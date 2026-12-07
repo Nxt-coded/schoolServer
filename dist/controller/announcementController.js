@@ -49,7 +49,10 @@ exports.createSchoolAnnouncement = createSchoolAnnouncement;
 const readSchoolAnnouncement = async (req, res) => {
     try {
         const { schoolID } = req.params;
-        const announcement = await schoolModel_1.default.findById(schoolID).populate({
+        const announcement = await schoolModel_1.default
+            .findById(schoolID)
+            .select("-strictModeCode -adminCode")
+            .populate({
             path: "announcements",
             options: {
                 sort: {
@@ -111,7 +114,10 @@ exports.createSchoolEvent = createSchoolEvent;
 const readSchoolEvent = async (req, res) => {
     try {
         const { schoolID } = req.params;
-        const announcement = await schoolModel_1.default.findById(schoolID).populate({
+        const announcement = await schoolModel_1.default
+            .findById(schoolID)
+            .select("-strictModeCode -adminCode")
+            .populate({
             path: "events",
             options: {
                 sort: {
@@ -184,7 +190,10 @@ exports.createSchoolPaynemtReceipt = createSchoolPaynemtReceipt;
 const readSchoolPaynemtReceipt = async (req, res) => {
     try {
         const { schoolID } = req.params;
-        const announcement = await schoolModel_1.default.findById(schoolID).populate({
+        const announcement = await schoolModel_1.default
+            .findById(schoolID)
+            .select("-strictModeCode -adminCode")
+            .populate({
             path: "events",
             options: {
                 sort: {

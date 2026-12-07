@@ -136,6 +136,14 @@ const schoolModel = new mongoose_2.Schema({
         type: Boolean,
         default: true,
     },
+    strictMode: {
+        type: Boolean,
+        default: false,
+    },
+    strictModeCode: {
+        type: String,
+        default: "",
+    },
     schoolTags: [
         {
             type: {},

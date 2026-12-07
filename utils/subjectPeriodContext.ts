@@ -1,9 +1,12 @@
 import classroomModel from "../model/classroomModel";
 import schoolModel from "../model/schoolModel";
 import staffModel from "../model/staffModel";
+import subjectModel from "../model/subjectModel";
 
-const CLASS_SELECT = "presentTerm school schoolIDs teacherID schoolName className";
-const SCHOOL_SELECT = "presentSession presentTerm schoolName classRooms classRM classes";
+const CLASS_SELECT =
+  "presentTerm school schoolIDs teacherID schoolName className";
+const SCHOOL_SELECT =
+  "presentSession presentTerm schoolName classRooms classRM classes strictMode strictModeCode";
 
 export const normalizePeriodValue = (val: string) =>
   (val || "")
@@ -28,7 +31,7 @@ const getRefId = (val: any): string => {
 const resolveSchoolFromRefs = async (
   subject: any,
   classroom: any,
-  subjectID?: string
+  subjectID?: string,
 ): Promise<any> => {
   const directSchoolId =
     getRefId(classroom?.school) ||
@@ -101,7 +104,7 @@ const resolveSchoolFromRefs = async (
  */
 export const resolveSubjectPeriodContext = async (
   subject: any,
-  subjectID?: string
+  subjectID?: string,
 ): Promise<{
   classroom: any;
   school: any;
@@ -179,7 +182,7 @@ export const resolveSubjectPeriodContext = async (
   }
 
   const presentTerm = normalizePeriodValue(
-    classroom?.presentTerm || school?.presentTerm || ""
+    classroom?.presentTerm || school?.presentTerm || "",
   );
   const presentSession = normalizePeriodValue(school?.presentSession || "");
 
@@ -191,7 +194,7 @@ export const selectCurrentPeriodAssessment = <T = any>(
   status: string,
   presentTerm: string,
   presentSession: string,
-  activeFlagField?: string
+  activeFlagField?: string,
 ): T | undefined => {
   const allItems = (items || []).filter((item: any) => item?.status === status);
 
@@ -212,7 +215,7 @@ export const selectCurrentPeriodAssessment = <T = any>(
     (item: any) =>
       matchesCurrentTerm(item) &&
       (!presentSession ||
-        normalizePeriodValue(item?.session || "") === presentSession)
+        normalizePeriodValue(item?.session || "") === presentSession),
   );
 
   const currentPeriodMatches =
@@ -220,15 +223,104 @@ export const selectCurrentPeriodAssessment = <T = any>(
       ? exactSessionMatches
       : allItems.filter(
           (item: any) =>
-            matchesCurrentTerm(item) && matchesCurrentSession(item)
+            matchesCurrentTerm(item) && matchesCurrentSession(item),
         );
 
   if (activeFlagField) {
     const active = currentPeriodMatches.find(
-      (item: any) => item?.[activeFlagField] === true
+      (item: any) => item?.[activeFlagField] === true,
     );
     if (active) return active;
   }
 
   return currentPeriodMatches[0];
+};
+
+/**
+ * Verifies the school's Strict Mode 4-digit special code (when Strict Mode is active)
+ * before toggling whether an examination is visible (`startExam`) to students.
+ */
+export const toggleExamVisibilityWithStrictMode = async ({
+  examID,
+  started,
+  strictModeCode,
+  model,
+}: {
+  examID: string;
+  started: boolean;
+  strictModeCode?: string;
+  model: any;
+}): Promise<{
+  status: number;
+  body: Record<string, any>;
+}> => {
+  const existingExam: any = await model.findById(examID);
+  if (!existingExam) {
+    return {
+      status: 404,
+      body: {
+        message: "Examination not found",
+        status: 404,
+      },
+    };
+  }
+
+  const subjectRef =
+    getRefId(existingExam?.subject) || getRefId(existingExam?.subjectID);
+  let subject: any = subjectRef
+    ? await subjectModel.findById(subjectRef).lean()
+    : null;
+  if (!subject) {
+    subject = await subjectModel
+      .findOne({ examination: existingExam._id })
+      .lean();
+  }
+
+  const { school } = await resolveSubjectPeriodContext(
+    subject,
+    subject?._id ? String(subject._id) : subjectRef || undefined,
+  );
+
+  if (school?.strictMode) {
+    const providedCode = String(strictModeCode ?? "").trim();
+    const expectedCode = String(school?.strictModeCode ?? "").trim();
+
+    if (!providedCode) {
+      return {
+        status: 403,
+        body: {
+          message:
+            "Strict Mode is enabled. Please enter the 4-digit admin special code to change examination visibility.",
+          requiresStrictCode: true,
+          status: 403,
+        },
+      };
+    }
+
+    if (!expectedCode || providedCode !== expectedCode) {
+      return {
+        status: 403,
+        body: {
+          message: "Invalid 4-digit admin special code.",
+          requiresStrictCode: true,
+          status: 403,
+        },
+      };
+    }
+  }
+
+  const updated = await model.findByIdAndUpdate(
+    examID,
+    { startExam: started },
+    { new: true },
+  );
+
+  return {
+    status: 201,
+    body: {
+      message: "start subject exam read successfully",
+      data: updated,
+      status: 201,
+    },
+  };
 };

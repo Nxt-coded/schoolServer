@@ -55,7 +55,10 @@ export const readSchoolAnnouncement = async (
   try {
     const { schoolID } = req.params;
 
-    const announcement = await schoolModel.findById(schoolID).populate({
+    const announcement = await schoolModel
+      .findById(schoolID)
+      .select("-strictModeCode -adminCode")
+      .populate({
       path: "announcements",
       options: {
         sort: {
@@ -126,7 +129,10 @@ export const readSchoolEvent = async (
   try {
     const { schoolID } = req.params;
 
-    const announcement = await schoolModel.findById(schoolID).populate({
+    const announcement = await schoolModel
+      .findById(schoolID)
+      .select("-strictModeCode -adminCode")
+      .populate({
       path: "events",
       options: {
         sort: {
@@ -214,7 +220,10 @@ export const readSchoolPaynemtReceipt = async (
   try {
     const { schoolID } = req.params;
 
-    const announcement = await schoolModel.findById(schoolID).populate({
+    const announcement = await schoolModel
+      .findById(schoolID)
+      .select("-strictModeCode -adminCode")
+      .populate({
       path: "events",
       options: {
         sort: {
