@@ -20,6 +20,10 @@ import {
   attachSectionContext,
   normalizeQuestionAnswers,
 } from "../utils/quizParsingUtils";
+import {
+  resolveSubjectPeriodContext,
+  selectCurrentPeriodAssessment,
+} from "../utils/subjectPeriodContext";
 
 const normalize = (val: string) =>
   (val || "")
@@ -743,134 +747,19 @@ export const readSubjectMidTest = async (
       },
     });
 
-    // Determine the current term and session for this subject's class
-    let presentTerm = "";
-    let presentSession = "";
-    let classroom: any;
-    const effectiveClassID =
-      subject?.subjectClassID || subject?.subjectClassIDs || subject?.classID;
-
-    if (effectiveClassID) {
-      classroom = await classroomModel
-        .findById(effectiveClassID)
-        .select("presentTerm school schoolIDs teacherID schoolName")
-        .lean();
-    }
-    if (!classroom && subject?.designated) {
-      classroom = await classroomModel
-        .findOne({
-          className: subject.designated,
-          ...(subject.school ? { school: subject.school } : {}),
-        })
-        .select("presentTerm school schoolIDs teacherID schoolName")
-        .lean();
-    }
-    if (!classroom) {
-      classroom = await classroomModel
-        .findOne({ classSubjects: subjectID })
-        .select("presentTerm school schoolIDs teacherID schoolName")
-        .lean();
-    }
-
-    if (classroom) {
-      presentTerm = normalize(classroom?.presentTerm || "");
-    }
-
-    let school: any = null;
-    const schoolId =
-      classroom?.school ||
-      classroom?.schoolIDs ||
-      subject?.school ||
-      (subject as any)?.schoolIDs;
-
-    if (schoolId) {
-      school = await schoolModel
-        .findById(schoolId)
-        .select("presentSession presentTerm")
-        .lean();
-    }
-    if (!school && classroom?.teacherID) {
-      const teacher = await staffModel
-        .findById(classroom.teacherID)
-        .select("schoolIDs school")
-        .lean();
-      if (teacher?.schoolIDs || teacher?.school) {
-        school = await schoolModel
-          .findById(teacher.schoolIDs || teacher.school)
-          .select("presentSession presentTerm")
-          .lean();
-      }
-    }
-    if (!school && subject?.teacherID) {
-      const teacher = await staffModel
-        .findById(subject.teacherID)
-        .select("schoolIDs school")
-        .lean();
-      if (teacher?.schoolIDs || teacher?.school) {
-        school = await schoolModel
-          .findById(teacher.schoolIDs || teacher.school)
-          .select("presentSession presentTerm")
-          .lean();
-      }
-    }
-    if (!school && (subject?.schoolName || classroom?.schoolName)) {
-      school = await schoolModel
-        .findOne({
-          schoolName: subject?.schoolName || classroom?.schoolName,
-        })
-        .select("presentSession presentTerm")
-        .lean();
-    }
-    if (!school && classroom?._id) {
-      school = await schoolModel
-        .findOne({
-          $or: [
-            { classRooms: classroom._id },
-            { classRM: classroom._id },
-            { classes: classroom._id },
-          ],
-        })
-        .select("presentSession presentTerm")
-        .lean();
-    }
-
-    if (school) {
-      if (!presentSession) {
-        presentSession = normalize(school?.presentSession || "");
-      }
-      if (!presentTerm) {
-        presentTerm = normalize(school?.presentTerm || "");
-      }
-    }
-
-    const allMidTests: any[] = lodash.filter(subject?.midTest, {
-      status: "midTest",
-    });
-
-    const matchesCurrentTerm = (m: any) =>
-      presentTerm ? normalize(m?.term || "") === presentTerm : Boolean(m?.session);
-    const matchesCurrentSession = (m: any) =>
-      presentSession
-        ? !m?.session || normalize(m?.session || "") === presentSession
-        : Boolean(m?.term);
-
-    // Only return mid-tests belonging to the active term/session;
-    // prefer exact session matches over legacy term-only uploads when both exist.
-    const exactSessionMidTests = allMidTests.filter(
-      (m: any) =>
-        matchesCurrentTerm(m) &&
-        (!presentSession || normalize(m?.session || "") === presentSession)
+    // Determine the current term and session for this subject's class & school
+    const { presentTerm, presentSession } = await resolveSubjectPeriodContext(
+      subject,
+      subjectID
     );
-    const currentPeriodMidTests =
-      exactSessionMidTests.length > 0
-        ? exactSessionMidTests
-        : allMidTests.filter(
-            (m: any) => matchesCurrentTerm(m) && matchesCurrentSession(m)
-          );
 
-    const midTest: any =
-      currentPeriodMidTests.find((m: any) => m?.startMidTest === true) ||
-      currentPeriodMidTests[0];
+    const midTest: any = selectCurrentPeriodAssessment(
+      subject?.midTest,
+      "midTest",
+      presentTerm,
+      presentSession,
+      "startMidTest"
+    );
 
     return res.status(201).json({
       message: "subject midTest read successfully",

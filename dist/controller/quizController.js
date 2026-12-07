@@ -53,6 +53,7 @@ const node_path_1 = __importDefault(require("node:path"));
 const mammoth_1 = __importDefault(require("mammoth"));
 const cheerio = __importStar(require("cheerio"));
 const quizParsingUtils_1 = require("../utils/quizParsingUtils");
+const subjectPeriodContext_1 = require("../utils/subjectPeriodContext");
 // ──────────────────────────────────────────────────────────────
 // Decode XML numeric character references (&#xNNNN; and &#NNNN;)
 // ──────────────────────────────────────────────────────────────
@@ -2029,78 +2030,8 @@ const readSubjectExamination = async (req, res) => {
                 },
             },
         });
-        const classId = subject?.subjectClassID || subject?.subjectClassIDs || subject?.classID;
-        let classroom;
-        if (classId) {
-            classroom = await classroomModel_1.default.findById(classId);
-        }
-        if (!classroom && subject?.designated) {
-            classroom = await classroomModel_1.default.findOne({
-                className: subject.designated,
-                ...(subject.school ? { school: subject.school } : {}),
-            });
-        }
-        if (!classroom) {
-            classroom = await classroomModel_1.default.findOne({ classSubjects: subjectID });
-        }
-        let school = null;
-        const schoolId = classroom?.school ||
-            classroom?.schoolIDs ||
-            subject?.school ||
-            subject?.schoolIDs;
-        if (schoolId) {
-            school = await schoolModel_1.default.findById(schoolId);
-        }
-        if (!school && classroom?.teacherID) {
-            const teacher = await staffModel_1.default.findById(classroom.teacherID);
-            if (teacher?.schoolIDs || teacher?.school) {
-                school = await schoolModel_1.default.findById(teacher.schoolIDs || teacher.school);
-            }
-        }
-        if (!school && subject?.teacherID) {
-            const teacher = await staffModel_1.default.findById(subject.teacherID);
-            if (teacher?.schoolIDs || teacher?.school) {
-                school = await schoolModel_1.default.findById(teacher.schoolIDs || teacher.school);
-            }
-        }
-        if (!school && (subject?.schoolName || classroom?.schoolName)) {
-            school = await schoolModel_1.default.findOne({
-                schoolName: subject?.schoolName || classroom?.schoolName,
-            });
-        }
-        if (!school && classroom?._id) {
-            school = await schoolModel_1.default.findOne({
-                $or: [
-                    { classRooms: classroom._id },
-                    { classRM: classroom._id },
-                    { classes: classroom._id },
-                ],
-            });
-        }
-        const presentTerm = (classroom?.presentTerm ||
-            school?.presentTerm ||
-            "")
-            .trim()
-            .toLowerCase();
-        const presentSession = (school?.presentSession || "")
-            .trim()
-            .toLowerCase();
-        const allExams = (subject?.examination || []).filter((e) => e?.status === "examination");
-        let exam;
-        if (presentTerm && presentSession) {
-            exam = allExams.find((e) => {
-                return ((e.term || "").trim().toLowerCase() === presentTerm &&
-                    (e.session || "").trim().toLowerCase() === presentSession);
-            });
-        }
-        if (!exam && presentTerm) {
-            exam = allExams.find((e) => {
-                return (e.term || "").trim().toLowerCase() === presentTerm;
-            });
-        }
-        if (!exam && allExams.length > 0) {
-            exam = allExams[0];
-        }
+        const { presentTerm, presentSession } = await (0, subjectPeriodContext_1.resolveSubjectPeriodContext)(subject, subjectID);
+        const exam = (0, subjectPeriodContext_1.selectCurrentPeriodAssessment)(subject?.examination, "examination", presentTerm, presentSession, "startExam");
         return res.status(201).json({
             message: "subject exam read successfully",
             exam,

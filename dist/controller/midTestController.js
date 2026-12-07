@@ -51,6 +51,7 @@ const csvtojson_1 = __importDefault(require("csvtojson"));
 const lodash_1 = __importDefault(require("lodash"));
 const questionBankController_1 = require("./questionBankController");
 const quizParsingUtils_1 = require("../utils/quizParsingUtils");
+const subjectPeriodContext_1 = require("../utils/subjectPeriodContext");
 const normalize = (val) => (val || "")
     .trim()
     .toLowerCase()
@@ -686,114 +687,9 @@ const readSubjectMidTest = async (req, res) => {
                 },
             },
         });
-        // Determine the current term and session for this subject's class
-        let presentTerm = "";
-        let presentSession = "";
-        let classroom;
-        const effectiveClassID = subject?.subjectClassID || subject?.subjectClassIDs || subject?.classID;
-        if (effectiveClassID) {
-            classroom = await classroomModel_1.default
-                .findById(effectiveClassID)
-                .select("presentTerm school schoolIDs teacherID schoolName")
-                .lean();
-        }
-        if (!classroom && subject?.designated) {
-            classroom = await classroomModel_1.default
-                .findOne({
-                className: subject.designated,
-                ...(subject.school ? { school: subject.school } : {}),
-            })
-                .select("presentTerm school schoolIDs teacherID schoolName")
-                .lean();
-        }
-        if (!classroom) {
-            classroom = await classroomModel_1.default
-                .findOne({ classSubjects: subjectID })
-                .select("presentTerm school schoolIDs teacherID schoolName")
-                .lean();
-        }
-        if (classroom) {
-            presentTerm = normalize(classroom?.presentTerm || "");
-        }
-        let school = null;
-        const schoolId = classroom?.school ||
-            classroom?.schoolIDs ||
-            subject?.school ||
-            subject?.schoolIDs;
-        if (schoolId) {
-            school = await schoolModel_1.default
-                .findById(schoolId)
-                .select("presentSession presentTerm")
-                .lean();
-        }
-        if (!school && classroom?.teacherID) {
-            const teacher = await staffModel_1.default
-                .findById(classroom.teacherID)
-                .select("schoolIDs school")
-                .lean();
-            if (teacher?.schoolIDs || teacher?.school) {
-                school = await schoolModel_1.default
-                    .findById(teacher.schoolIDs || teacher.school)
-                    .select("presentSession presentTerm")
-                    .lean();
-            }
-        }
-        if (!school && subject?.teacherID) {
-            const teacher = await staffModel_1.default
-                .findById(subject.teacherID)
-                .select("schoolIDs school")
-                .lean();
-            if (teacher?.schoolIDs || teacher?.school) {
-                school = await schoolModel_1.default
-                    .findById(teacher.schoolIDs || teacher.school)
-                    .select("presentSession presentTerm")
-                    .lean();
-            }
-        }
-        if (!school && (subject?.schoolName || classroom?.schoolName)) {
-            school = await schoolModel_1.default
-                .findOne({
-                schoolName: subject?.schoolName || classroom?.schoolName,
-            })
-                .select("presentSession presentTerm")
-                .lean();
-        }
-        if (!school && classroom?._id) {
-            school = await schoolModel_1.default
-                .findOne({
-                $or: [
-                    { classRooms: classroom._id },
-                    { classRM: classroom._id },
-                    { classes: classroom._id },
-                ],
-            })
-                .select("presentSession presentTerm")
-                .lean();
-        }
-        if (school) {
-            if (!presentSession) {
-                presentSession = normalize(school?.presentSession || "");
-            }
-            if (!presentTerm) {
-                presentTerm = normalize(school?.presentTerm || "");
-            }
-        }
-        const allMidTests = lodash_1.default.filter(subject?.midTest, {
-            status: "midTest",
-        });
-        const matchesCurrentTerm = (m) => presentTerm ? normalize(m?.term || "") === presentTerm : Boolean(m?.session);
-        const matchesCurrentSession = (m) => presentSession
-            ? !m?.session || normalize(m?.session || "") === presentSession
-            : Boolean(m?.term);
-        // Only return mid-tests belonging to the active term/session;
-        // prefer exact session matches over legacy term-only uploads when both exist.
-        const exactSessionMidTests = allMidTests.filter((m) => matchesCurrentTerm(m) &&
-            (!presentSession || normalize(m?.session || "") === presentSession));
-        const currentPeriodMidTests = exactSessionMidTests.length > 0
-            ? exactSessionMidTests
-            : allMidTests.filter((m) => matchesCurrentTerm(m) && matchesCurrentSession(m));
-        const midTest = currentPeriodMidTests.find((m) => m?.startMidTest === true) ||
-            currentPeriodMidTests[0];
+        // Determine the current term and session for this subject's class & school
+        const { presentTerm, presentSession } = await (0, subjectPeriodContext_1.resolveSubjectPeriodContext)(subject, subjectID);
+        const midTest = (0, subjectPeriodContext_1.selectCurrentPeriodAssessment)(subject?.midTest, "midTest", presentTerm, presentSession, "startMidTest");
         return res.status(201).json({
             message: "subject midTest read successfully",
             midTest,

@@ -19,6 +19,10 @@ import {
   attachSectionContext,
   normalizeQuestionAnswers,
 } from "../utils/quizParsingUtils";
+import {
+  resolveSubjectPeriodContext,
+  selectCurrentPeriodAssessment,
+} from "../utils/subjectPeriodContext";
 
 // ──────────────────────────────────────────────────────────────
 // Decode XML numeric character references (&#xNNNN; and &#NNNN;)
@@ -2304,92 +2308,18 @@ export const readSubjectExamination = async (
       },
     });
 
-    const classId =
-      subject?.subjectClassID || subject?.subjectClassIDs || subject?.classID;
-    let classroom: any;
-    if (classId) {
-      classroom = await classroomModel.findById(classId);
-    }
-    if (!classroom && subject?.designated) {
-      classroom = await classroomModel.findOne({
-        className: subject.designated,
-        ...(subject.school ? { school: subject.school } : {}),
-      });
-    }
-    if (!classroom) {
-      classroom = await classroomModel.findOne({ classSubjects: subjectID });
-    }
-
-    let school: any = null;
-    const schoolId =
-      classroom?.school ||
-      classroom?.schoolIDs ||
-      subject?.school ||
-      (subject as any)?.schoolIDs;
-
-    if (schoolId) {
-      school = await schoolModel.findById(schoolId);
-    }
-    if (!school && classroom?.teacherID) {
-      const teacher = await staffModel.findById(classroom.teacherID);
-      if (teacher?.schoolIDs || teacher?.school) {
-        school = await schoolModel.findById(teacher.schoolIDs || teacher.school);
-      }
-    }
-    if (!school && subject?.teacherID) {
-      const teacher = await staffModel.findById(subject.teacherID);
-      if (teacher?.schoolIDs || teacher?.school) {
-        school = await schoolModel.findById(teacher.schoolIDs || teacher.school);
-      }
-    }
-    if (!school && (subject?.schoolName || classroom?.schoolName)) {
-      school = await schoolModel.findOne({
-        schoolName: subject?.schoolName || classroom?.schoolName,
-      });
-    }
-    if (!school && classroom?._id) {
-      school = await schoolModel.findOne({
-        $or: [
-          { classRooms: classroom._id },
-          { classRM: classroom._id },
-          { classes: classroom._id },
-        ],
-      });
-    }
-
-    const presentTerm = (
-      classroom?.presentTerm ||
-      school?.presentTerm ||
-      ""
-    )
-      .trim()
-      .toLowerCase();
-
-    const presentSession = (school?.presentSession || "")
-      .trim()
-      .toLowerCase();
-
-    const allExams = (subject?.examination || []).filter(
-      (e: any) => e?.status === "examination"
+    const { presentTerm, presentSession } = await resolveSubjectPeriodContext(
+      subject,
+      subjectID
     );
 
-    let exam: any;
-    if (presentTerm && presentSession) {
-      exam = allExams.find((e: any) => {
-        return (
-          (e.term || "").trim().toLowerCase() === presentTerm &&
-          (e.session || "").trim().toLowerCase() === presentSession
-        );
-      });
-    }
-    if (!exam && presentTerm) {
-      exam = allExams.find((e: any) => {
-        return (e.term || "").trim().toLowerCase() === presentTerm;
-      });
-    }
-    if (!exam && allExams.length > 0) {
-      exam = allExams[0];
-    }
+    const exam = selectCurrentPeriodAssessment(
+      subject?.examination,
+      "examination",
+      presentTerm,
+      presentSession,
+      "startExam"
+    );
 
     return res.status(201).json({
       message: "subject exam read successfully",

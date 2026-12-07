@@ -16,6 +16,10 @@ import { Types } from "mongoose";
 import { saveQuestionsToBank } from "./questionBankController";
 import { normalizeQuestionAnswers } from "../utils/quizParsingUtils";
 import questionBankModel from "../model/questionBankModel";
+import {
+  resolveSubjectPeriodContext,
+  selectCurrentPeriodAssessment,
+} from "../utils/subjectPeriodContext";
 
 const normalize = (val: string) =>
   (val || "")
@@ -46,11 +50,26 @@ export const createSubjectExam = async (
       checkForSubject?.teacherID
     );
 
-    // Get school info for session/term
-    const schoolId = classRoom?.school || classRoom?.schoolIDs || findTeacher?.schoolIDs;
-    const school = await schoolModel.findById(schoolId);
+    // Get school info for session/term using all available links
+    let schoolId =
+      classRoom?.school ||
+      classRoom?.schoolIDs ||
+      findTeacher?.schoolIDs ||
+      (findTeacher as any)?.school ||
+      findSubjectTeacher?.schoolIDs ||
+      (findSubjectTeacher as any)?.school ||
+      checkForSubject?.school ||
+      (checkForSubject as any)?.schoolIDs;
+    let school: any = schoolId ? await schoolModel.findById(schoolId) : null;
+    let resolvedClassroom: any = classRoom;
 
-    const presentTerm = classRoom?.presentTerm || school?.presentTerm;
+    if (!school || !resolvedClassroom) {
+      const ctx = await resolveSubjectPeriodContext(checkForSubject, subjectID);
+      if (!school && ctx.school) school = ctx.school;
+      if (!resolvedClassroom && ctx.classroom) resolvedClassroom = ctx.classroom;
+    }
+
+    const presentTerm = resolvedClassroom?.presentTerm || school?.presentTerm;
     const presentSession = school?.presentSession;
 
     // const { secure_url, public_id }: any = await streamUpload(req);
@@ -475,134 +494,19 @@ export const readSubjectExamination = async (
       },
     });
 
-    // Determine the current term and session for this subject's class
-    let presentTerm = "";
-    let presentSession = "";
-    let classroom: any;
-    const effectiveClassID =
-      subject?.subjectClassID || subject?.subjectClassIDs || subject?.classID;
-
-    if (effectiveClassID) {
-      classroom = await classroomModel
-        .findById(effectiveClassID)
-        .select("presentTerm school schoolIDs teacherID schoolName")
-        .lean();
-    }
-    if (!classroom && subject?.designated) {
-      classroom = await classroomModel
-        .findOne({
-          className: subject.designated,
-          ...(subject.school ? { school: subject.school } : {}),
-        })
-        .select("presentTerm school schoolIDs teacherID schoolName")
-        .lean();
-    }
-    if (!classroom) {
-      classroom = await classroomModel
-        .findOne({ classSubjects: subjectID })
-        .select("presentTerm school schoolIDs teacherID schoolName")
-        .lean();
-    }
-
-    if (classroom) {
-      presentTerm = normalize(classroom?.presentTerm || "");
-    }
-
-    let school: any = null;
-    const schoolId =
-      classroom?.school ||
-      classroom?.schoolIDs ||
-      subject?.school ||
-      (subject as any)?.schoolIDs;
-
-    if (schoolId) {
-      school = await schoolModel
-        .findById(schoolId)
-        .select("presentSession presentTerm")
-        .lean();
-    }
-    if (!school && classroom?.teacherID) {
-      const teacher = await staffModel
-        .findById(classroom.teacherID)
-        .select("schoolIDs school")
-        .lean();
-      if (teacher?.schoolIDs || teacher?.school) {
-        school = await schoolModel
-          .findById(teacher.schoolIDs || teacher.school)
-          .select("presentSession presentTerm")
-          .lean();
-      }
-    }
-    if (!school && subject?.teacherID) {
-      const teacher = await staffModel
-        .findById(subject.teacherID)
-        .select("schoolIDs school")
-        .lean();
-      if (teacher?.schoolIDs || teacher?.school) {
-        school = await schoolModel
-          .findById(teacher.schoolIDs || teacher.school)
-          .select("presentSession presentTerm")
-          .lean();
-      }
-    }
-    if (!school && (subject?.schoolName || classroom?.schoolName)) {
-      school = await schoolModel
-        .findOne({
-          schoolName: subject?.schoolName || classroom?.schoolName,
-        })
-        .select("presentSession presentTerm")
-        .lean();
-    }
-    if (!school && classroom?._id) {
-      school = await schoolModel
-        .findOne({
-          $or: [
-            { classRooms: classroom._id },
-            { classRM: classroom._id },
-            { classes: classroom._id },
-          ],
-        })
-        .select("presentSession presentTerm")
-        .lean();
-    }
-
-    if (school) {
-      if (!presentSession) {
-        presentSession = normalize(school?.presentSession || "");
-      }
-      if (!presentTerm) {
-        presentTerm = normalize(school?.presentTerm || "");
-      }
-    }
-
-    const allExams: any[] = lodash.filter(subject?.examination, {
-      status: "examination",
-    });
-
-    const matchesCurrentTerm = (e: any) =>
-      presentTerm ? normalize(e?.term || "") === presentTerm : Boolean(e?.session);
-    const matchesCurrentSession = (e: any) =>
-      presentSession
-        ? !e?.session || normalize(e?.session || "") === presentSession
-        : Boolean(e?.term);
-
-    // Only return examinations belonging to the active term/session;
-    // prefer exact session matches over legacy term-only uploads when both exist.
-    const exactSessionExams = allExams.filter(
-      (e: any) =>
-        matchesCurrentTerm(e) &&
-        (!presentSession || normalize(e?.session || "") === presentSession)
+    // Determine the current term and session for this subject's class & school
+    const { presentTerm, presentSession } = await resolveSubjectPeriodContext(
+      subject,
+      subjectID
     );
-    const currentPeriodExams =
-      exactSessionExams.length > 0
-        ? exactSessionExams
-        : allExams.filter(
-            (e: any) => matchesCurrentTerm(e) && matchesCurrentSession(e)
-          );
 
-    const exam: any =
-      currentPeriodExams.find((e: any) => e?.startExam === true) ||
-      currentPeriodExams[0];
+    const exam: any = selectCurrentPeriodAssessment(
+      subject?.examination,
+      "examination",
+      presentTerm,
+      presentSession,
+      "startExam"
+    );
 
     return res.status(201).json({
       message: "subject exam read successfully",
