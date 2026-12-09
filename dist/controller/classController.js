@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.viewClassPositions = exports.setTopStudents = exports.studentOfWeek = exports.viewClassTopStudent = exports.deleteSchoolClass = exports.updateSchoolClass1stFee = exports.updateSchoolClassTeacher = exports.updateSchoolClassName = exports.viewClassRM = exports.viewOneClassRM = exports.viewSchoolClasses = exports.viewSchoolClassesByName = exports.viewClassesBySubject = exports.mergeLinkedSubjectsForClassroom = exports.relinkOrphanedSubjectsForClassroom = exports.getClassRefId = exports.normalizeClassLabel = exports.viewClassesByStudent = exports.viewClassesByTimeTable = exports.updateSchoolClassesPerformance = exports.createBulkSchoolClassroom = exports.createSchoolClasses = void 0;
+exports.viewClassPositions = exports.setTopStudents = exports.studentOfWeek = exports.viewClassTopStudent = exports.deleteSchoolClass = exports.updateSchoolClass1stFee = exports.updateSchoolClassTeacher = exports.updateSchoolClassName = exports.viewClassRM = exports.viewOneClassRM = exports.viewSchoolClasses = exports.viewSchoolClassesByName = exports.viewClassesBySubject = exports.mergeLinkedStudentsForClassroom = exports.mergeLinkedSubjectsForClassroom = exports.relinkOrphanedSubjectsForClassroom = exports.getClassRefId = exports.normalizeClassLabel = exports.viewClassesByStudent = exports.viewClassesByTimeTable = exports.updateSchoolClassesPerformance = exports.createBulkSchoolClassroom = exports.createSchoolClasses = void 0;
 const schoolModel_1 = __importDefault(require("../model/schoolModel"));
 const subjectModel_1 = __importDefault(require("../model/subjectModel"));
 const mongoose_1 = require("mongoose");
@@ -238,6 +238,9 @@ const viewClassesByStudent = async (req, res) => {
                 },
             },
         });
+        if (schoolClasses) {
+            await (0, exports.mergeLinkedStudentsForClassroom)(classID, schoolClasses);
+        }
         return res.status(200).json({
             message: "finding class students",
             status: 200,
@@ -461,6 +464,178 @@ const mergeLinkedSubjectsForClassroom = async (classID, schoolClasses) => {
     schoolClasses.classSubjects = [...subjectsByID.values()];
 };
 exports.mergeLinkedSubjectsForClassroom = mergeLinkedSubjectsForClassroom;
+/**
+ * Merges deduplicated classroom.students with any students linked via presentClassID
+ * or orphaned/drifted classAssigned in the same school, and self-heals stale links.
+ */
+const mergeLinkedStudentsForClassroom = async (classID, schoolClasses, populateReportCard = false) => {
+    if (!schoolClasses)
+        return;
+    const rawStudentIds = [];
+    const studentsByID = new Map();
+    for (const student of schoolClasses.students || []) {
+        if (student?._id) {
+            const idStr = String(student._id);
+            rawStudentIds.push(idStr);
+            if (!studentsByID.has(idStr)) {
+                studentsByID.set(idStr, student);
+            }
+        }
+    }
+    const hasDuplicates = rawStudentIds.length !== studentsByID.size;
+    const targetName = (0, exports.normalizeClassLabel)(schoolClasses?.className);
+    const ownerSchoolId = schoolClasses?.schoolIDs || schoolClasses?.school;
+    const ownerSchool = await schoolModel_1.default
+        .findOne({
+        $or: [
+            ...(ownerSchoolId ? [{ _id: ownerSchoolId }] : []),
+            { classRooms: schoolClasses._id },
+            { classRM: schoolClasses._id },
+        ],
+    })
+        .select("_id students classRooms")
+        .lean();
+    const schoolClassDocs = ownerSchool
+        ? await classroomModel_1.default
+            .find({
+            $or: [
+                ...(Array.isArray(ownerSchool.classRooms) &&
+                    ownerSchool.classRooms.length > 0
+                    ? [{ _id: { $in: ownerSchool.classRooms } }]
+                    : []),
+                { schoolIDs: String(ownerSchool._id) },
+                { school: ownerSchool._id },
+            ],
+        })
+            .select("_id className students")
+            .lean()
+        : [];
+    const classMap = new Map();
+    const activeClassNames = new Set();
+    for (const cls of schoolClassDocs) {
+        const cname = (0, exports.normalizeClassLabel)(cls?.className);
+        if (cname)
+            activeClassNames.add(cname);
+        classMap.set(String(cls._id), {
+            className: cname,
+            studentSet: new Set((cls?.students || []).map((id) => String(id))),
+        });
+    }
+    const existingIds = [...studentsByID.keys()].filter((id) => mongoose_1.Types.ObjectId.isValid(id));
+    const existingObjIds = existingIds.map((id) => new mongoose_1.Types.ObjectId(id));
+    let pidQuery = studentModel_1.default.find({
+        ...(existingObjIds.length > 0 ? { _id: { $nin: existingObjIds } } : {}),
+        presentClassID: {
+            $in: [
+                classID,
+                ...(mongoose_1.Types.ObjectId.isValid(classID)
+                    ? [new mongoose_1.Types.ObjectId(classID)]
+                    : []),
+            ],
+        },
+    });
+    if (populateReportCard) {
+        pidQuery = pidQuery.populate({ path: "reportCard" });
+    }
+    const byPresentClass = await pidQuery;
+    const addedObjectIds = [];
+    const stalePresentClassIds = [];
+    for (const st of byPresentClass) {
+        const idStr = String(st?._id || "");
+        if (!idStr || studentsByID.has(idStr))
+            continue;
+        const stAssigned = (0, exports.normalizeClassLabel)(st?.classAssigned);
+        if (stAssigned &&
+            targetName &&
+            stAssigned !== targetName &&
+            activeClassNames.has(stAssigned)) {
+            // Student was assigned to another active class in this school (e.g. promoted/repeated drift)
+            continue;
+        }
+        studentsByID.set(idStr, st);
+        if (mongoose_1.Types.ObjectId.isValid(idStr)) {
+            addedObjectIds.push(new mongoose_1.Types.ObjectId(idStr));
+        }
+    }
+    if (ownerSchool && targetName) {
+        const currentLoadedIds = [...studentsByID.keys()]
+            .filter((id) => mongoose_1.Types.ObjectId.isValid(id))
+            .map((id) => new mongoose_1.Types.ObjectId(id));
+        const schoolStudentFilters = [{ schoolIDs: String(ownerSchool._id) }];
+        if (Array.isArray(ownerSchool.students) && ownerSchool.students.length > 0) {
+            schoolStudentFilters.push({ _id: { $in: ownerSchool.students } });
+        }
+        const candidates = await studentModel_1.default
+            .find({
+            ...(currentLoadedIds.length > 0
+                ? { _id: { $nin: currentLoadedIds } }
+                : {}),
+            $or: schoolStudentFilters,
+        })
+            .select("_id classAssigned presentClassID")
+            .lean();
+        const orphanIds = [];
+        for (const candidate of candidates) {
+            if ((0, exports.normalizeClassLabel)(candidate?.classAssigned) !== targetName)
+                continue;
+            const pid = candidate?.presentClassID
+                ? String(candidate.presentClassID)
+                : "";
+            const pidInfo = pid ? classMap.get(pid) : undefined;
+            const isMissingOrDrifted = !pidInfo ||
+                (pidInfo.className !== targetName &&
+                    !pidInfo.studentSet.has(String(candidate._id)));
+            if (isMissingOrDrifted && mongoose_1.Types.ObjectId.isValid(String(candidate._id))) {
+                orphanIds.push(new mongoose_1.Types.ObjectId(String(candidate._id)));
+            }
+        }
+        if (orphanIds.length > 0) {
+            let orphanQuery = studentModel_1.default.find({ _id: { $in: orphanIds } });
+            if (populateReportCard) {
+                orphanQuery = orphanQuery.populate({ path: "reportCard" });
+            }
+            const hydratedOrphans = await orphanQuery;
+            for (const st of hydratedOrphans) {
+                const idStr = String(st?._id || "");
+                if (idStr && !studentsByID.has(idStr)) {
+                    studentsByID.set(idStr, st);
+                    addedObjectIds.push(new mongoose_1.Types.ObjectId(idStr));
+                    stalePresentClassIds.push(new mongoose_1.Types.ObjectId(idStr));
+                }
+            }
+        }
+    }
+    const mergedStudents = [...studentsByID.values()].sort((a, b) => {
+        const aTime = a?.createdAt ? new Date(a.createdAt).getTime() : 0;
+        const bTime = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
+        return bTime - aTime;
+    });
+    schoolClasses.students = mergedStudents;
+    const repairTasks = [];
+    if (hasDuplicates) {
+        const uniqueObjectIds = mergedStudents
+            .map((s) => s?._id)
+            .filter((id) => id && mongoose_1.Types.ObjectId.isValid(String(id)))
+            .map((id) => new mongoose_1.Types.ObjectId(String(id)));
+        repairTasks.push(classroomModel_1.default.findByIdAndUpdate(classID, {
+            $set: { students: uniqueObjectIds },
+        }));
+    }
+    else if (addedObjectIds.length > 0) {
+        repairTasks.push(classroomModel_1.default.findByIdAndUpdate(classID, {
+            $addToSet: { students: { $each: addedObjectIds } },
+        }));
+    }
+    if (stalePresentClassIds.length > 0) {
+        repairTasks.push(studentModel_1.default.updateMany({ _id: { $in: stalePresentClassIds } }, { $set: { presentClassID: String(classID) } }));
+    }
+    if (repairTasks.length > 0) {
+        await Promise.all(repairTasks).catch((err) => {
+            console.error("Failed to repair classroom student links:", err);
+        });
+    }
+};
+exports.mergeLinkedStudentsForClassroom = mergeLinkedStudentsForClassroom;
 const viewClassesBySubject = async (req, res) => {
     try {
         const { classID } = req.params;
@@ -1024,6 +1199,9 @@ const viewClassTopStudent = async (req, res) => {
                 },
             },
         });
+        if (schoolClasses) {
+            await (0, exports.mergeLinkedStudentsForClassroom)(classID, schoolClasses);
+        }
         const rate = lodash_1.default.orderBy(schoolClasses?.students, ["totalPerformance"], ["desc"]);
         return res.status(200).json({
             message: "finding class students top performance!",
@@ -1132,6 +1310,7 @@ const viewClassPositions = async (req, res) => {
         if (!classDoc) {
             return res.status(404).json({ message: "Class not found", status: 404 });
         }
+        await (0, exports.mergeLinkedStudentsForClassroom)(classID, classDoc, true);
         const students = classDoc.students || [];
         // Helper to get numeric score for a student using report cards only.
         const getScoreForStudent = async (student) => {

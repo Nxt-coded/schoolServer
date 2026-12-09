@@ -400,4 +400,7 @@ const studentModel = new Schema<iStudentData>(
   { timestamps: true }
 );
 
+studentModel.index({ presentClassID: 1 });
+studentModel.index({ schoolIDs: 1, classAssigned: 1 });
+
 export default model<iStudentData>("students", studentModel);

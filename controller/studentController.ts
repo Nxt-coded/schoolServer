@@ -1054,13 +1054,18 @@ export const createSchoolStudent = async (
           status: "school-student",
         });
 
-        school?.students.push(new Types.ObjectId(student._id));
-
-        school?.historys?.push(new Types.ObjectId(student._id));
-        await school.save();
-
-        findClass?.students.push(new Types.ObjectId(student._id));
-        await findClass.save();
+        const studentObjId = new Types.ObjectId(student._id);
+        await Promise.all([
+          schoolModel.findByIdAndUpdate(schoolID, {
+            $addToSet: {
+              students: studentObjId,
+              historys: studentObjId,
+            },
+          }),
+          classroomModel.findByIdAndUpdate(findClass._id, {
+            $addToSet: { students: studentObjId },
+          }),
+        ]);
 
         return res.status(201).json({
           message: "student created successfully",
@@ -1205,12 +1210,18 @@ export const createBulkSchoolStudent = async (
           status: "school-student",
         });
 
-        school?.students.push(new Types.ObjectId(student._id));
-        school?.historys?.push(new Types.ObjectId(student._id));
-        await school.save();
-
-        findClass?.students.push(new Types.ObjectId(student._id));
-        await findClass.save();
+        const studentObjId = new Types.ObjectId(student._id);
+        await Promise.all([
+          schoolModel.findByIdAndUpdate(schoolID, {
+            $addToSet: {
+              students: studentObjId,
+              historys: studentObjId,
+            },
+          }),
+          classroomModel.findByIdAndUpdate(findClass._id, {
+            $addToSet: { students: studentObjId },
+          }),
+        ]);
 
         createdCount++;
       } catch (err: any) {
@@ -3173,23 +3184,51 @@ export const changeStudentClass = async (
     const { studentID } = req.params;
     const { classID } = req.body;
 
-    const getClass = await classroomModel.findById(classID).populate({
-      path: "students",
-    });
+    const [getClass, studentData] = await Promise.all([
+      classroomModel.findById(classID),
+      studentModel.findById(studentID),
+    ]);
 
-    const studentData = await studentModel.findById(studentID);
-    const getStudentClass: any = await classroomModel.findById(
-      studentData?.presentClassID
+    if (!getClass || !studentData) {
+      return res.status(404).json({
+        message: !getClass ? "Target class not found" : "Student not found",
+        status: 404,
+      });
+    }
+
+    const studentObjId = new Types.ObjectId(studentID);
+    const pullTasks: Promise<any>[] = [];
+
+    if (
+      studentData.presentClassID &&
+      String(studentData.presentClassID) !== String(getClass._id)
+    ) {
+      pullTasks.push(
+        classroomModel.findByIdAndUpdate(studentData.presentClassID, {
+          $pull: { students: studentObjId },
+        })
+      );
+    }
+
+    pullTasks.push(
+      classroomModel.updateMany(
+        {
+          _id: { $ne: getClass._id },
+          students: studentObjId,
+        },
+        {
+          $pull: { students: studentObjId },
+        }
+      )
     );
 
-    getStudentClass?.students?.pull(new Types.ObjectId(studentID));
-    getStudentClass?.save();
+    await Promise.all(pullTasks);
 
     const student = await studentModel.findByIdAndUpdate(
       studentID,
       {
         classAssigned: getClass?.className,
-        presentClassID: getClass?._id,
+        presentClassID: String(getClass._id),
         classTermFee:
           getClass?.presentTerm === "1st Term"
             ? getClass?.class1stFee
@@ -3202,17 +3241,18 @@ export const changeStudentClass = async (
       { new: true }
     );
 
-    getClass?.students?.push(new Types.ObjectId(student?._id));
-    getClass?.save();
+    await classroomModel.findByIdAndUpdate(getClass._id, {
+      $addToSet: { students: studentObjId },
+    });
 
     return res.status(201).json({
-      message: `class monitor assigned to ${student?.studentFirstName} `,
+      message: `Student moved to ${getClass?.className} successfully`,
       data: student,
       status: 201,
     });
   } catch (error: any) {
     return res.status(404).json({
-      message: "Error updating class's monitor",
+      message: "Error changing student class",
       data: error.message,
     });
   }

@@ -918,11 +918,18 @@ const createSchoolStudent = async (req, res) => {
                     password: hashed,
                     status: "school-student",
                 });
-                school?.students.push(new mongoose_1.Types.ObjectId(student._id));
-                school?.historys?.push(new mongoose_1.Types.ObjectId(student._id));
-                await school.save();
-                findClass?.students.push(new mongoose_1.Types.ObjectId(student._id));
-                await findClass.save();
+                const studentObjId = new mongoose_1.Types.ObjectId(student._id);
+                await Promise.all([
+                    schoolModel_1.default.findByIdAndUpdate(schoolID, {
+                        $addToSet: {
+                            students: studentObjId,
+                            historys: studentObjId,
+                        },
+                    }),
+                    classroomModel_1.default.findByIdAndUpdate(findClass._id, {
+                        $addToSet: { students: studentObjId },
+                    }),
+                ]);
                 return res.status(201).json({
                     message: "student created successfully",
                     data: student,
@@ -1040,11 +1047,18 @@ const createBulkSchoolStudent = async (req, res) => {
                     password: hashed,
                     status: "school-student",
                 });
-                school?.students.push(new mongoose_1.Types.ObjectId(student._id));
-                school?.historys?.push(new mongoose_1.Types.ObjectId(student._id));
-                await school.save();
-                findClass?.students.push(new mongoose_1.Types.ObjectId(student._id));
-                await findClass.save();
+                const studentObjId = new mongoose_1.Types.ObjectId(student._id);
+                await Promise.all([
+                    schoolModel_1.default.findByIdAndUpdate(schoolID, {
+                        $addToSet: {
+                            students: studentObjId,
+                            historys: studentObjId,
+                        },
+                    }),
+                    classroomModel_1.default.findByIdAndUpdate(findClass._id, {
+                        $addToSet: { students: studentObjId },
+                    }),
+                ]);
                 createdCount++;
             }
             catch (err) {
@@ -2647,16 +2661,34 @@ const changeStudentClass = async (req, res) => {
     try {
         const { studentID } = req.params;
         const { classID } = req.body;
-        const getClass = await classroomModel_1.default.findById(classID).populate({
-            path: "students",
-        });
-        const studentData = await studentModel_1.default.findById(studentID);
-        const getStudentClass = await classroomModel_1.default.findById(studentData?.presentClassID);
-        getStudentClass?.students?.pull(new mongoose_1.Types.ObjectId(studentID));
-        getStudentClass?.save();
+        const [getClass, studentData] = await Promise.all([
+            classroomModel_1.default.findById(classID),
+            studentModel_1.default.findById(studentID),
+        ]);
+        if (!getClass || !studentData) {
+            return res.status(404).json({
+                message: !getClass ? "Target class not found" : "Student not found",
+                status: 404,
+            });
+        }
+        const studentObjId = new mongoose_1.Types.ObjectId(studentID);
+        const pullTasks = [];
+        if (studentData.presentClassID &&
+            String(studentData.presentClassID) !== String(getClass._id)) {
+            pullTasks.push(classroomModel_1.default.findByIdAndUpdate(studentData.presentClassID, {
+                $pull: { students: studentObjId },
+            }));
+        }
+        pullTasks.push(classroomModel_1.default.updateMany({
+            _id: { $ne: getClass._id },
+            students: studentObjId,
+        }, {
+            $pull: { students: studentObjId },
+        }));
+        await Promise.all(pullTasks);
         const student = await studentModel_1.default.findByIdAndUpdate(studentID, {
             classAssigned: getClass?.className,
-            presentClassID: getClass?._id,
+            presentClassID: String(getClass._id),
             classTermFee: getClass?.presentTerm === "1st Term"
                 ? getClass?.class1stFee
                 : getClass?.presentTerm === "2nd Term"
@@ -2665,17 +2697,18 @@ const changeStudentClass = async (req, res) => {
                         ? getClass?.class3rdFee
                         : null,
         }, { new: true });
-        getClass?.students?.push(new mongoose_1.Types.ObjectId(student?._id));
-        getClass?.save();
+        await classroomModel_1.default.findByIdAndUpdate(getClass._id, {
+            $addToSet: { students: studentObjId },
+        });
         return res.status(201).json({
-            message: `class monitor assigned to ${student?.studentFirstName} `,
+            message: `Student moved to ${getClass?.className} successfully`,
             data: student,
             status: 201,
         });
     }
     catch (error) {
         return res.status(404).json({
-            message: "Error updating class's monitor",
+            message: "Error changing student class",
             data: error.message,
         });
     }

@@ -254,4 +254,6 @@ const studentModel = new mongoose_1.Schema({
         default: 0,
     },
 }, { timestamps: true });
+studentModel.index({ presentClassID: 1 });
+studentModel.index({ schoolIDs: 1, classAssigned: 1 });
 exports.default = (0, mongoose_1.model)("students", studentModel);

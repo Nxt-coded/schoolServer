@@ -1080,6 +1080,24 @@ export const migrateStudentsFromSSS1Holders = async (
       errors: [] as any[],
     };
 
+    const schoolDoc: any = await schoolModel
+      .findById(schoolID)
+      .select("classRooms classRM")
+      .lean();
+    const schoolClassIds = [
+      ...(Array.isArray(schoolDoc?.classRooms) ? schoolDoc.classRooms : []),
+      ...(Array.isArray(schoolDoc?.classRM) ? schoolDoc.classRM : []),
+    ];
+    const schoolClassScope: any = {
+      $or: [
+        { school: schoolID },
+        { schoolIDs: schoolID },
+        ...(schoolClassIds.length > 0
+          ? [{ _id: { $in: schoolClassIds } }]
+          : []),
+      ],
+    };
+
     // Process each student migration
     for (const migration of studentMigrations) {
       const { studentId, targetClassName } = migration;
@@ -1106,21 +1124,12 @@ export const migrateStudentsFromSSS1Holders = async (
           continue;
         }
 
-        // Get the student's current class
         const currentClassName = student.classAssigned;
-        if (!currentClassName) {
-          migrationResults.failed++;
-          migrationResults.errors.push({
-            studentId,
-            error: "Student has no current class assigned",
-          });
-          continue;
-        }
 
-        // Find target classroom (do NOT create if it doesn't exist)
-        let targetClassroom = await classroomModel.findOne({
+        // Find target classroom within this school (do NOT create if it doesn't exist)
+        const targetClassroom = await classroomModel.findOne({
           className: targetClassName,
-          $or: [{ school: schoolID }, { schoolIDs: schoolID }],
+          ...schoolClassScope,
         });
 
         if (!targetClassroom) {
@@ -1133,62 +1142,31 @@ export const migrateStudentsFromSSS1Holders = async (
           continue;
         }
 
-        // Find the student's current classroom
-        let currentClassroom = await classroomModel.findOne({
-          className: currentClassName,
-          $or: [{ school: schoolID }, { schoolIDs: schoolID }],
-        });
+        const studentObjId = Types.ObjectId.isValid(String(studentId))
+          ? new Types.ObjectId(String(studentId))
+          : studentId;
 
-        if (!currentClassroom) {
-          migrationResults.failed++;
-          migrationResults.errors.push({
-            studentId,
-            error: `Current classroom "${currentClassName}" not found in this school.`,
-          });
-          continue;
-        }
-
-        // Add student to target classroom
+        // Add student atomically to target classroom
         await classroomModel.findByIdAndUpdate(targetClassroom._id, {
-          $addToSet: { students: studentId },
+          $addToSet: { students: studentObjId },
         });
 
-        // Remove student from current classroom
-        try {
-          if (currentClassroom && currentClassroom._id) {
-            await classroomModel.findByIdAndUpdate(
-              currentClassroom._id,
-              { $pull: { students: studentId } },
-              { new: true }
-            );
-
-            // Keep local copy in sync if present
-            if (Array.isArray(currentClassroom.students)) {
-              currentClassroom.students = currentClassroom.students.filter(
-                (s: any) => s?.toString() !== studentId?.toString()
-              );
-            }
-          } else {
-            // Fallback: try to find and remove the student from current class
-            await classroomModel.findOneAndUpdate(
-              {
-                className: currentClassName,
-                $or: [{ school: schoolID }, { schoolIDs: schoolID }],
-              },
-              { $pull: { students: studentId } }
-            );
-          }
-        } catch (err: any) {
-          // Non-fatal: record error and continue with migration
-          migrationResults.failed++;
-          migrationResults.errors.push({
-            studentId,
-            error: `Failed to remove from ${currentClassName}: ${
-              err?.message || err
-            }`,
-          });
-          continue;
-        }
+        // Pull student from any other classroom they currently reference in this school
+        await classroomModel.updateMany(
+          {
+            _id: { $ne: targetClassroom._id },
+            $or: [
+              ...(student.presentClassID
+                ? [{ _id: student.presentClassID }]
+                : []),
+              ...(currentClassName
+                ? [{ className: currentClassName, ...schoolClassScope }]
+                : []),
+              { ...schoolClassScope, students: studentObjId },
+            ],
+          },
+          { $pull: { students: studentObjId } }
+        );
 
         // Update student's class assignment
         await studentModel.findByIdAndUpdate(studentId, {
