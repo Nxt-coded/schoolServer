@@ -15,6 +15,7 @@ const streamifier_1 = require("../utils/streamifier");
 const email_1 = require("../utils/email");
 const staffModel_1 = __importDefault(require("../model/staffModel"));
 const classroomModel_1 = __importDefault(require("../model/classroomModel"));
+const outGoneStudentModel_1 = __importDefault(require("../model/outGoneStudentModel"));
 const historyModel_1 = __importDefault(require("../model/historyModel"));
 const schoolFeeHistory_1 = __importDefault(require("../model/schoolFeeHistory"));
 // import subjectModel from "../model/subjectModel";
@@ -1140,8 +1141,29 @@ const readStudentByEnrollmentID = async (req, res) => {
 };
 exports.readStudentByEnrollmentID = readStudentByEnrollmentID;
 const resolveStudentClassroom = async (student) => {
-    if (!student)
+    if (!student || student.status === "school-student-outgone")
         return null;
+    const schoolFilters = [];
+    if (student.schoolIDs) {
+        schoolFilters.push(String(student.schoolIDs));
+        if (mongoose_1.Types.ObjectId.isValid(String(student.schoolIDs))) {
+            schoolFilters.push(new mongoose_1.Types.ObjectId(String(student.schoolIDs)));
+        }
+    }
+    const isOutgoneRecord = await outGoneStudentModel_1.default.exists({
+        ...(schoolFilters.length > 0 ? { schoolInfo: { $in: schoolFilters } } : {}),
+        student: {
+            $in: [
+                String(student._id),
+                ...(mongoose_1.Types.ObjectId.isValid(String(student._id))
+                    ? [new mongoose_1.Types.ObjectId(String(student._id))]
+                    : []),
+            ],
+        },
+    });
+    if (isOutgoneRecord) {
+        return null;
+    }
     const existingClassroom = student.presentClassID &&
         mongoose_1.Types.ObjectId.isValid(String(student.presentClassID))
         ? await classroomModel_1.default.findById(student.presentClassID)
@@ -1169,7 +1191,12 @@ const resolveStudentClassroom = async (student) => {
     if (assignedName && student.schoolIDs) {
         const school = await schoolModel_1.default
             .findById(student.schoolIDs)
-            .select("classRooms");
+            .select("classRooms students");
+        if (Array.isArray(school?.students) &&
+            school.students.length > 0 &&
+            !school.students.some((id) => String(id) === String(student._id))) {
+            return existingClassroom;
+        }
         const schoolClasses = await classroomModel_1.default.find({
             $or: [
                 { schoolIDs: student.schoolIDs },
@@ -2741,12 +2768,21 @@ const deleteStudent = async (req, res) => {
                     status: 404,
                 });
             }
-            // Find and update the student's current classroom
-            if (student.presentClassID) {
-                await classroomModel_1.default.findByIdAndUpdate(student.presentClassID, {
-                    $pull: { students: new mongoose_1.Types.ObjectId(studentID) },
-                }, { new: true });
-            }
+            const studentObjId = new mongoose_1.Types.ObjectId(studentID);
+            // Remove student from any classroom referencing them (by classRooms list, presentClassID, or schoolIDs)
+            const classQueryFilters = [
+                ...(Array.isArray(school.classRooms) && school.classRooms.length > 0
+                    ? [{ _id: { $in: school.classRooms } }]
+                    : []),
+                ...(student.presentClassID
+                    ? [{ _id: student.presentClassID }]
+                    : []),
+                { schoolIDs: schoolID },
+                { students: { $in: [studentObjId, studentID] } },
+            ];
+            await classroomModel_1.default.updateMany({ $or: classQueryFilters }, {
+                $pull: { students: { $in: [studentObjId, studentID] } },
+            });
             // Remove student from school's students array
             await schoolModel_1.default.findByIdAndUpdate(schoolID, {
                 $pull: { students: new mongoose_1.Types.ObjectId(studentID) },

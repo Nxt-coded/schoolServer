@@ -13,6 +13,7 @@ import {
 } from "../utils/email";
 import staffModel from "../model/staffModel";
 import classroomModel from "../model/classroomModel";
+import outGoneStudentModel from "../model/outGoneStudentModel";
 import purchasedModel from "../model/historyModel";
 import schoolFeeHistory from "../model/schoolFeeHistory";
 // import subjectModel from "../model/subjectModel";
@@ -1318,7 +1319,29 @@ export const readStudentByEnrollmentID = async (
 };
 
 const resolveStudentClassroom = async (student: any) => {
-  if (!student) return null;
+  if (!student || student.status === "school-student-outgone") return null;
+
+  const schoolFilters: any[] = [];
+  if (student.schoolIDs) {
+    schoolFilters.push(String(student.schoolIDs));
+    if (Types.ObjectId.isValid(String(student.schoolIDs))) {
+      schoolFilters.push(new Types.ObjectId(String(student.schoolIDs)));
+    }
+  }
+  const isOutgoneRecord = await outGoneStudentModel.exists({
+    ...(schoolFilters.length > 0 ? { schoolInfo: { $in: schoolFilters } } : {}),
+    student: {
+      $in: [
+        String(student._id),
+        ...(Types.ObjectId.isValid(String(student._id))
+          ? [new Types.ObjectId(String(student._id))]
+          : []),
+      ],
+    },
+  });
+  if (isOutgoneRecord) {
+    return null;
+  }
 
   const existingClassroom =
     student.presentClassID &&
@@ -1353,7 +1376,14 @@ const resolveStudentClassroom = async (student: any) => {
   if (assignedName && student.schoolIDs) {
     const school = await schoolModel
       .findById(student.schoolIDs)
-      .select("classRooms");
+      .select("classRooms students");
+    if (
+      Array.isArray(school?.students) &&
+      school.students.length > 0 &&
+      !school.students.some((id: any) => String(id) === String(student._id))
+    ) {
+      return existingClassroom;
+    }
     const schoolClasses = await classroomModel.find({
       $or: [
         { schoolIDs: student.schoolIDs },
@@ -3292,16 +3322,24 @@ export const deleteStudent = async (
         });
       }
 
-      // Find and update the student's current classroom
-      if (student.presentClassID) {
-        await classroomModel.findByIdAndUpdate(
-          student.presentClassID,
-          {
-            $pull: { students: new Types.ObjectId(studentID) },
-          },
-          { new: true }
-        );
-      }
+      const studentObjId = new Types.ObjectId(studentID);
+      // Remove student from any classroom referencing them (by classRooms list, presentClassID, or schoolIDs)
+      const classQueryFilters: any[] = [
+        ...(Array.isArray(school.classRooms) && school.classRooms.length > 0
+          ? [{ _id: { $in: school.classRooms } }]
+          : []),
+        ...(student.presentClassID
+          ? [{ _id: student.presentClassID }]
+          : []),
+        { schoolIDs: schoolID },
+        { students: { $in: [studentObjId, studentID] } },
+      ];
+      await classroomModel.updateMany(
+        { $or: classQueryFilters },
+        {
+          $pull: { students: { $in: [studentObjId, studentID] } },
+        }
+      );
 
       // Remove student from school's students array
       await schoolModel.findByIdAndUpdate(

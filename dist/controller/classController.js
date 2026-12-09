@@ -472,26 +472,22 @@ exports.mergeLinkedSubjectsForClassroom = mergeLinkedSubjectsForClassroom;
 const mergeLinkedStudentsForClassroom = async (classID, schoolClasses, populateReportCard = false) => {
     if (!schoolClasses)
         return;
+    const targetName = (0, exports.normalizeClassLabel)(schoolClasses?.className);
     const rawStudentIds = [];
-    const studentsByID = new Map();
-    let removedOutgone = false;
+    const rawUniqueIds = new Set();
+    const existingObjIds = [];
     for (const student of schoolClasses.students || []) {
         if (student?._id) {
-            if (student?.status === "school-student-outgone") {
-                removedOutgone = true;
-                continue;
-            }
             const idStr = String(student._id);
             rawStudentIds.push(idStr);
-            if (!studentsByID.has(idStr)) {
-                studentsByID.set(idStr, student);
+            if (!rawUniqueIds.has(idStr)) {
+                rawUniqueIds.add(idStr);
+                if (mongoose_1.Types.ObjectId.isValid(idStr)) {
+                    existingObjIds.push(new mongoose_1.Types.ObjectId(idStr));
+                }
             }
         }
     }
-    const hasDuplicates = rawStudentIds.length !== studentsByID.size;
-    const existingObjIds = [...studentsByID.keys()]
-        .filter((id) => mongoose_1.Types.ObjectId.isValid(id))
-        .map((id) => new mongoose_1.Types.ObjectId(id));
     const pidQueryBase = {
         ...(existingObjIds.length > 0 ? { _id: { $nin: existingObjIds } } : {}),
         presentClassID: {
@@ -508,9 +504,8 @@ const mergeLinkedStudentsForClassroom = async (classID, schoolClasses, populateR
         pidQuery = pidQuery.populate({ path: "reportCard" });
     }
     const byPresentClass = await pidQuery;
-    const addedObjectIds = [];
-    const targetName = (0, exports.normalizeClassLabel)(schoolClasses?.className);
-    // Only re-link students who are still active in the school (not outgone/removed from school.students)
+    // Lookup owning school and outgone records so BOTH existing classroom.students entries
+    // and byPresentClass candidates are checked against outgone status.
     const ownerSchoolId = schoolClasses?.schoolIDs || schoolClasses?.school;
     const ownerSchool = await schoolModel_1.default
         .findOne({
@@ -525,21 +520,55 @@ const mergeLinkedStudentsForClassroom = async (classID, schoolClasses, populateR
     const schoolStudentSet = Array.isArray(ownerSchool?.students)
         ? new Set(ownerSchool.students.map((id) => String(id)))
         : null;
-    const candidateIdStrings = byPresentClass
-        .map((s) => String(s?._id || ""))
-        .filter(Boolean);
-    const outgoneDocs = candidateIdStrings.length > 0 && ownerSchool?._id
+    const allCandidateIdStrings = [
+        ...new Set([
+            ...rawUniqueIds,
+            ...byPresentClass.map((s) => String(s?._id || "")).filter(Boolean),
+        ]),
+    ];
+    const allCandidateIdsForQuery = [];
+    for (const idStr of allCandidateIdStrings) {
+        allCandidateIdsForQuery.push(idStr);
+        if (mongoose_1.Types.ObjectId.isValid(idStr)) {
+            allCandidateIdsForQuery.push(new mongoose_1.Types.ObjectId(idStr));
+        }
+    }
+    const outgoneDocs = allCandidateIdsForQuery.length > 0
         ? await outGoneStudentModel_1.default
             .find({
-            schoolInfo: {
-                $in: [String(ownerSchool._id), ownerSchool._id],
-            },
-            student: { $in: candidateIdStrings },
+            ...(ownerSchool?._id
+                ? {
+                    schoolInfo: {
+                        $in: [String(ownerSchool._id), ownerSchool._id],
+                    },
+                }
+                : {}),
+            student: { $in: allCandidateIdsForQuery },
         })
             .select("student")
             .lean()
         : [];
-    const outgoneSet = new Set(outgoneDocs.map((o) => String(o?.student || "")));
+    const outgoneSet = new Set(outgoneDocs.map((o) => String(o?.student || "")).filter(Boolean));
+    const studentsByID = new Map();
+    let removedOutgone = false;
+    for (const student of schoolClasses.students || []) {
+        if (student?._id) {
+            const idStr = String(student._id);
+            if (student?.status === "school-student-outgone" ||
+                outgoneSet.has(idStr)) {
+                removedOutgone = true;
+                continue;
+            }
+            if (!studentsByID.has(idStr)) {
+                studentsByID.set(idStr, student);
+            }
+        }
+        else {
+            removedOutgone = true;
+        }
+    }
+    const hasDuplicates = rawStudentIds.length !== rawUniqueIds.size;
+    const addedObjectIds = [];
     for (const st of byPresentClass) {
         const idStr = String(st?._id || "");
         if (!idStr || studentsByID.has(idStr))

@@ -593,27 +593,23 @@ export const mergeLinkedStudentsForClassroom = async (
 ) => {
   if (!schoolClasses) return;
 
+  const targetName = normalizeClassLabel(schoolClasses?.className);
+
   const rawStudentIds: string[] = [];
-  const studentsByID = new Map<string, any>();
-  let removedOutgone = false;
+  const rawUniqueIds = new Set<string>();
+  const existingObjIds: Types.ObjectId[] = [];
   for (const student of schoolClasses.students || []) {
     if (student?._id) {
-      if (student?.status === "school-student-outgone") {
-        removedOutgone = true;
-        continue;
-      }
       const idStr = String(student._id);
       rawStudentIds.push(idStr);
-      if (!studentsByID.has(idStr)) {
-        studentsByID.set(idStr, student);
+      if (!rawUniqueIds.has(idStr)) {
+        rawUniqueIds.add(idStr);
+        if (Types.ObjectId.isValid(idStr)) {
+          existingObjIds.push(new Types.ObjectId(idStr));
+        }
       }
     }
   }
-
-  const hasDuplicates = rawStudentIds.length !== studentsByID.size;
-  const existingObjIds = [...studentsByID.keys()]
-    .filter((id) => Types.ObjectId.isValid(id))
-    .map((id) => new Types.ObjectId(id));
 
   const pidQueryBase = {
     ...(existingObjIds.length > 0 ? { _id: { $nin: existingObjIds } } : {}),
@@ -632,10 +628,8 @@ export const mergeLinkedStudentsForClassroom = async (
   }
   const byPresentClass: any[] = await pidQuery;
 
-  const addedObjectIds: Types.ObjectId[] = [];
-  const targetName = normalizeClassLabel(schoolClasses?.className);
-
-  // Only re-link students who are still active in the school (not outgone/removed from school.students)
+  // Lookup owning school and outgone records so BOTH existing classroom.students entries
+  // and byPresentClass candidates are checked against outgone status.
   const ownerSchoolId = schoolClasses?.schoolIDs || schoolClasses?.school;
   const ownerSchool: any = await schoolModel
     .findOne({
@@ -654,22 +648,62 @@ export const mergeLinkedStudentsForClassroom = async (
     ? new Set(ownerSchool.students.map((id: any) => String(id)))
     : null;
 
-  const candidateIdStrings = byPresentClass
-    .map((s: any) => String(s?._id || ""))
-    .filter(Boolean);
+  const allCandidateIdStrings = [
+    ...new Set([
+      ...rawUniqueIds,
+      ...byPresentClass.map((s: any) => String(s?._id || "")).filter(Boolean),
+    ]),
+  ];
+  const allCandidateIdsForQuery: any[] = [];
+  for (const idStr of allCandidateIdStrings) {
+    allCandidateIdsForQuery.push(idStr);
+    if (Types.ObjectId.isValid(idStr)) {
+      allCandidateIdsForQuery.push(new Types.ObjectId(idStr));
+    }
+  }
+
   const outgoneDocs: any[] =
-    candidateIdStrings.length > 0 && ownerSchool?._id
+    allCandidateIdsForQuery.length > 0
       ? await outGoneStudentModel
           .find({
-            schoolInfo: {
-              $in: [String(ownerSchool._id), ownerSchool._id],
-            },
-            student: { $in: candidateIdStrings },
+            ...(ownerSchool?._id
+              ? {
+                  schoolInfo: {
+                    $in: [String(ownerSchool._id), ownerSchool._id],
+                  },
+                }
+              : {}),
+            student: { $in: allCandidateIdsForQuery },
           })
           .select("student")
           .lean()
       : [];
-  const outgoneSet = new Set(outgoneDocs.map((o: any) => String(o?.student || "")));
+  const outgoneSet = new Set(
+    outgoneDocs.map((o: any) => String(o?.student || "")).filter(Boolean)
+  );
+
+  const studentsByID = new Map<string, any>();
+  let removedOutgone = false;
+  for (const student of schoolClasses.students || []) {
+    if (student?._id) {
+      const idStr = String(student._id);
+      if (
+        student?.status === "school-student-outgone" ||
+        outgoneSet.has(idStr)
+      ) {
+        removedOutgone = true;
+        continue;
+      }
+      if (!studentsByID.has(idStr)) {
+        studentsByID.set(idStr, student);
+      }
+    } else {
+      removedOutgone = true;
+    }
+  }
+
+  const hasDuplicates = rawStudentIds.length !== rawUniqueIds.size;
+  const addedObjectIds: Types.ObjectId[] = [];
 
   for (const st of byPresentClass) {
     const idStr = String(st?._id || "");
