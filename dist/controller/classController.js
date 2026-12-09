@@ -12,6 +12,7 @@ const staffModel_1 = __importDefault(require("../model/staffModel"));
 const lodash_1 = __importDefault(require("lodash"));
 const studentModel_1 = __importDefault(require("../model/studentModel"));
 const cardReportModel_1 = __importDefault(require("../model/cardReportModel"));
+const outGoneStudentModel_1 = __importDefault(require("../model/outGoneStudentModel"));
 const csvtojson_1 = __importDefault(require("csvtojson"));
 const node_fs_1 = __importDefault(require("node:fs"));
 const createSchoolClasses = async (req, res) => {
@@ -473,8 +474,13 @@ const mergeLinkedStudentsForClassroom = async (classID, schoolClasses, populateR
         return;
     const rawStudentIds = [];
     const studentsByID = new Map();
+    let removedOutgone = false;
     for (const student of schoolClasses.students || []) {
         if (student?._id) {
+            if (student?.status === "school-student-outgone") {
+                removedOutgone = true;
+                continue;
+            }
             const idStr = String(student._id);
             rawStudentIds.push(idStr);
             if (!studentsByID.has(idStr)) {
@@ -483,47 +489,10 @@ const mergeLinkedStudentsForClassroom = async (classID, schoolClasses, populateR
         }
     }
     const hasDuplicates = rawStudentIds.length !== studentsByID.size;
-    const targetName = (0, exports.normalizeClassLabel)(schoolClasses?.className);
-    const ownerSchoolId = schoolClasses?.schoolIDs || schoolClasses?.school;
-    const ownerSchool = await schoolModel_1.default
-        .findOne({
-        $or: [
-            ...(ownerSchoolId ? [{ _id: ownerSchoolId }] : []),
-            { classRooms: schoolClasses._id },
-            { classRM: schoolClasses._id },
-        ],
-    })
-        .select("_id students classRooms")
-        .lean();
-    const schoolClassDocs = ownerSchool
-        ? await classroomModel_1.default
-            .find({
-            $or: [
-                ...(Array.isArray(ownerSchool.classRooms) &&
-                    ownerSchool.classRooms.length > 0
-                    ? [{ _id: { $in: ownerSchool.classRooms } }]
-                    : []),
-                { schoolIDs: String(ownerSchool._id) },
-                { school: ownerSchool._id },
-            ],
-        })
-            .select("_id className students")
-            .lean()
-        : [];
-    const classMap = new Map();
-    const activeClassNames = new Set();
-    for (const cls of schoolClassDocs) {
-        const cname = (0, exports.normalizeClassLabel)(cls?.className);
-        if (cname)
-            activeClassNames.add(cname);
-        classMap.set(String(cls._id), {
-            className: cname,
-            studentSet: new Set((cls?.students || []).map((id) => String(id))),
-        });
-    }
-    const existingIds = [...studentsByID.keys()].filter((id) => mongoose_1.Types.ObjectId.isValid(id));
-    const existingObjIds = existingIds.map((id) => new mongoose_1.Types.ObjectId(id));
-    let pidQuery = studentModel_1.default.find({
+    const existingObjIds = [...studentsByID.keys()]
+        .filter((id) => mongoose_1.Types.ObjectId.isValid(id))
+        .map((id) => new mongoose_1.Types.ObjectId(id));
+    const pidQueryBase = {
         ...(existingObjIds.length > 0 ? { _id: { $nin: existingObjIds } } : {}),
         presentClassID: {
             $in: [
@@ -533,76 +502,61 @@ const mergeLinkedStudentsForClassroom = async (classID, schoolClasses, populateR
                     : []),
             ],
         },
-    });
+    };
+    let pidQuery = studentModel_1.default.find(pidQueryBase);
     if (populateReportCard) {
         pidQuery = pidQuery.populate({ path: "reportCard" });
     }
     const byPresentClass = await pidQuery;
     const addedObjectIds = [];
-    const stalePresentClassIds = [];
+    const targetName = (0, exports.normalizeClassLabel)(schoolClasses?.className);
+    // Only re-link students who are still active in the school (not outgone/removed from school.students)
+    const ownerSchoolId = schoolClasses?.schoolIDs || schoolClasses?.school;
+    const ownerSchool = await schoolModel_1.default
+        .findOne({
+        $or: [
+            ...(ownerSchoolId ? [{ _id: ownerSchoolId }] : []),
+            { classRooms: schoolClasses._id },
+            { classRM: schoolClasses._id },
+        ],
+    })
+        .select("_id students")
+        .lean();
+    const schoolStudentSet = Array.isArray(ownerSchool?.students)
+        ? new Set(ownerSchool.students.map((id) => String(id)))
+        : null;
+    const candidateIdStrings = byPresentClass
+        .map((s) => String(s?._id || ""))
+        .filter(Boolean);
+    const outgoneDocs = candidateIdStrings.length > 0 && ownerSchool?._id
+        ? await outGoneStudentModel_1.default
+            .find({
+            schoolInfo: {
+                $in: [String(ownerSchool._id), ownerSchool._id],
+            },
+            student: { $in: candidateIdStrings },
+        })
+            .select("student")
+            .lean()
+        : [];
+    const outgoneSet = new Set(outgoneDocs.map((o) => String(o?.student || "")));
     for (const st of byPresentClass) {
         const idStr = String(st?._id || "");
         if (!idStr || studentsByID.has(idStr))
             continue;
+        if (st?.status === "school-student-outgone" ||
+            outgoneSet.has(idStr) ||
+            (schoolStudentSet !== null && !schoolStudentSet.has(idStr))) {
+            continue;
+        }
+        // If the student's classAssigned was already changed to a different class, do not pull them back into this class
         const stAssigned = (0, exports.normalizeClassLabel)(st?.classAssigned);
-        if (stAssigned &&
-            targetName &&
-            stAssigned !== targetName &&
-            activeClassNames.has(stAssigned)) {
-            // Student was assigned to another active class in this school (e.g. promoted/repeated drift)
+        if (stAssigned && targetName && stAssigned !== targetName) {
             continue;
         }
         studentsByID.set(idStr, st);
         if (mongoose_1.Types.ObjectId.isValid(idStr)) {
             addedObjectIds.push(new mongoose_1.Types.ObjectId(idStr));
-        }
-    }
-    if (ownerSchool && targetName) {
-        const currentLoadedIds = [...studentsByID.keys()]
-            .filter((id) => mongoose_1.Types.ObjectId.isValid(id))
-            .map((id) => new mongoose_1.Types.ObjectId(id));
-        const schoolStudentFilters = [{ schoolIDs: String(ownerSchool._id) }];
-        if (Array.isArray(ownerSchool.students) && ownerSchool.students.length > 0) {
-            schoolStudentFilters.push({ _id: { $in: ownerSchool.students } });
-        }
-        const candidates = await studentModel_1.default
-            .find({
-            ...(currentLoadedIds.length > 0
-                ? { _id: { $nin: currentLoadedIds } }
-                : {}),
-            $or: schoolStudentFilters,
-        })
-            .select("_id classAssigned presentClassID")
-            .lean();
-        const orphanIds = [];
-        for (const candidate of candidates) {
-            if ((0, exports.normalizeClassLabel)(candidate?.classAssigned) !== targetName)
-                continue;
-            const pid = candidate?.presentClassID
-                ? String(candidate.presentClassID)
-                : "";
-            const pidInfo = pid ? classMap.get(pid) : undefined;
-            const isMissingOrDrifted = !pidInfo ||
-                (pidInfo.className !== targetName &&
-                    !pidInfo.studentSet.has(String(candidate._id)));
-            if (isMissingOrDrifted && mongoose_1.Types.ObjectId.isValid(String(candidate._id))) {
-                orphanIds.push(new mongoose_1.Types.ObjectId(String(candidate._id)));
-            }
-        }
-        if (orphanIds.length > 0) {
-            let orphanQuery = studentModel_1.default.find({ _id: { $in: orphanIds } });
-            if (populateReportCard) {
-                orphanQuery = orphanQuery.populate({ path: "reportCard" });
-            }
-            const hydratedOrphans = await orphanQuery;
-            for (const st of hydratedOrphans) {
-                const idStr = String(st?._id || "");
-                if (idStr && !studentsByID.has(idStr)) {
-                    studentsByID.set(idStr, st);
-                    addedObjectIds.push(new mongoose_1.Types.ObjectId(idStr));
-                    stalePresentClassIds.push(new mongoose_1.Types.ObjectId(idStr));
-                }
-            }
         }
     }
     const mergedStudents = [...studentsByID.values()].sort((a, b) => {
@@ -612,7 +566,7 @@ const mergeLinkedStudentsForClassroom = async (classID, schoolClasses, populateR
     });
     schoolClasses.students = mergedStudents;
     const repairTasks = [];
-    if (hasDuplicates) {
+    if (hasDuplicates || removedOutgone) {
         const uniqueObjectIds = mergedStudents
             .map((s) => s?._id)
             .filter((id) => id && mongoose_1.Types.ObjectId.isValid(String(id)))
@@ -625,9 +579,6 @@ const mergeLinkedStudentsForClassroom = async (classID, schoolClasses, populateR
         repairTasks.push(classroomModel_1.default.findByIdAndUpdate(classID, {
             $addToSet: { students: { $each: addedObjectIds } },
         }));
-    }
-    if (stalePresentClassIds.length > 0) {
-        repairTasks.push(studentModel_1.default.updateMany({ _id: { $in: stalePresentClassIds } }, { $set: { presentClassID: String(classID) } }));
     }
     if (repairTasks.length > 0) {
         await Promise.all(repairTasks).catch((err) => {

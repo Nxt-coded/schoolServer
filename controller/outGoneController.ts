@@ -36,16 +36,30 @@ export const createSchoolOutGoneStudent = async (
           classAssigned: student?.classAssigned,
         });
 
-        // Remove from current class if they're in one
-        if (student.presentClassID) {
-          await classroomModel.findByIdAndUpdate(student.presentClassID, {
-            $pull: { students: new Types.ObjectId(studentID) },
-          });
-        }
+        const studentObjId = new Types.ObjectId(studentID);
+
+        // Remove from all classrooms referencing this student
+        await classroomModel.updateMany(
+          {
+            $or: [
+              ...(student.presentClassID
+                ? [{ _id: student.presentClassID }]
+                : []),
+              { students: studentObjId },
+            ],
+          },
+          { $pull: { students: studentObjId } }
+        );
+
+        // Clear present class links and mark status outgone so class refreshes never re-add them
+        await studentModel.findByIdAndUpdate(studentID, {
+          $set: { status: "school-student-outgone" },
+          $unset: { presentClassID: 1, classAssigned: 1 },
+        });
 
         // Remove from school's student list
         await schoolModel.findByIdAndUpdate(schoolID, {
-          $pull: { students: new Types.ObjectId(studentID) },
+          $pull: { students: studentObjId },
           $push: { outGoneStudents: new Types.ObjectId(outGoneRecord._id) },
         });
 

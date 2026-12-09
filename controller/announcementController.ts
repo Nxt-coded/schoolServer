@@ -59,13 +59,13 @@ export const readSchoolAnnouncement = async (
       .findById(schoolID)
       .select("-strictModeCode -adminCode")
       .populate({
-      path: "announcements",
-      options: {
-        sort: {
-          createdAt: -1,
+        path: "announcements",
+        options: {
+          sort: {
+            createdAt: -1,
+          },
         },
-      },
-    });
+      });
 
     return res.status(201).json({
       message: "announcement read successfully",
@@ -133,13 +133,13 @@ export const readSchoolEvent = async (
       .findById(schoolID)
       .select("-strictModeCode -adminCode")
       .populate({
-      path: "events",
-      options: {
-        sort: {
-          createdAt: -1,
+        path: "events",
+        options: {
+          sort: {
+            createdAt: -1,
+          },
         },
-      },
-    });
+      });
 
     return res.status(201).json({
       message: "events read successfully",
@@ -224,13 +224,13 @@ export const readSchoolPaynemtReceipt = async (
       .findById(schoolID)
       .select("-strictModeCode -adminCode")
       .populate({
-      path: "events",
-      options: {
-        sort: {
-          createdAt: -1,
+        path: "events",
+        options: {
+          sort: {
+            createdAt: -1,
+          },
         },
-      },
-    });
+      });
 
     return res.status(201).json({
       message: "events read successfully",

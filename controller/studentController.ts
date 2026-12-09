@@ -1023,6 +1023,22 @@ export const createSchoolStudent = async (
 
     if (school && school.schoolName && school.status === "school-admin") {
       if (findClass) {
+        const cleanFirst = String(studentFirstName || "").trim();
+        const cleanLast = String(studentLastName || "").trim();
+        const escapeRegex = (s: string) =>
+          s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const existingStudent = await studentModel.findOne({
+          schoolIDs: schoolID,
+          studentFirstName: new RegExp(`^${escapeRegex(cleanFirst)}$`, "i"),
+          studentLastName: new RegExp(`^${escapeRegex(cleanLast)}$`, "i"),
+        });
+        if (existingStudent) {
+          return res.status(409).json({
+            message: `${cleanFirst} ${cleanLast} already exists in this school`,
+            status: 409,
+          });
+        }
+
         const student = await studentModel.create({
           schoolIDs: schoolID,
           presentClassID: findClass?._id,
